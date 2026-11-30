@@ -373,6 +373,11 @@ export default function CampanhaEditor() {
           Imagens: JPG, PNG, WEBP até 10MB. Vídeos: MP4, WEBM até 50MB. Você pode escolher vários arquivos de uma vez.
           Arraste os cartões para mudar a ordem.
         </p>
+        <p className="text-gray-500 text-xs mb-4">
+          <strong>Tamanho ideal:</strong> vertical 9:16 (1080 × 1920 px), pois a campanha ocupa a tela inteira do celular.
+          A imagem preenche a tela e é cortada nas bordas se a proporção for diferente (ex.: 4:5 ou quadrada), então
+          mantenha textos e logos no centro, longe das bordas. Para vídeo, use MP4 (H.264) também em 9:16.
+        </p>
 
         {envios.length > 0 && (
           <ul className="mb-4 space-y-2" aria-label="Envios">
