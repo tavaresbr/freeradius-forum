@@ -72,6 +72,12 @@ function receberArquivo(req, res, next) {
     if (err instanceof multer.MulterError) {
       return res.status(400).json({ error: "Arquivo inválido" });
     }
+    // Falha do disco/servidor (permissao, sem espaco, somente leitura): o detalhe (com o caminho do servidor)
+    // fica so no log; o cliente recebe uma mensagem generica.
+    if (err.code && ["EACCES", "EPERM", "ENOSPC", "EROFS", "ENOENT", "EMFILE"].includes(err.code)) {
+      console.error("[campanha-upload] falha ao gravar arquivo:", err.code, err.message);
+      return res.status(500).json({ error: "Não foi possível salvar o arquivo no servidor. Tente novamente; se persistir, avise o suporte." });
+    }
     return res.status(400).json({ error: err.message || "Arquivo inválido" });
   });
 }
