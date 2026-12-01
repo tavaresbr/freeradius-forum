@@ -1,6 +1,7 @@
 const db = require("../../db");
 const { campanhaAtivaDoPortal, campanhaAtivaInfo } = require("../utils/campanhaAtiva");
 const { criarDedupe } = require("../utils/dedupeTtl");
+const { temColuna } = require("../utils/schemaCache");
 
 /**
  * Retorna a campanha ativa de um portal, incluindo seus itens.
@@ -32,8 +33,9 @@ exports.obterPorPortal = async (req, res) => {
     }
 
     // 3. Buscar itens ordenados
+    const colRotulo = (await temColuna("campanha_itens", "acao_rotulo")) ? ", acao_rotulo" : "";
     const [itens] = await db.execute(
-      `SELECT id, tipo, ordem, arquivo_url, duracao_segundos, titulo, link_destino
+      `SELECT id, tipo, ordem, arquivo_url, duracao_segundos, titulo, link_destino${colRotulo}
          FROM campanha_itens
         WHERE campanha_id = ?
         ORDER BY ordem ASC, id ASC`,

@@ -365,12 +365,11 @@ export default function CampanhaPlayer() {
           {item.link_destino && (
             <a
               href={item.link_destino}
-              target="_blank"
-              rel="noopener noreferrer"
+              {...(/^https?:/i.test(item.link_destino) ? { target: "_blank", rel: "noopener noreferrer" } : {})}
               onClick={(e) => { e.stopPropagation(); registrarClique(item.id); }}
               className="inline-block bg-white text-black text-sm font-semibold px-4 py-2 rounded-full shadow hover:bg-gray-100 active:bg-gray-200"
             >
-              Saiba mais
+              {item.acao_rotulo || "Saiba mais"}
             </a>
           )}
         </div>

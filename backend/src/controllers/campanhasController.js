@@ -3,6 +3,13 @@ const fs   = require("fs");
 const db   = require("../../db");
 const { ALLOWED_MIMES, MAX_IMAGE_BYTES, MAX_VIDEO_BYTES, UPLOAD_ROOT } = require("../middleware/uploadCampanha");
 const v = require("../utils/campanhaValidacao");
+const acaoUtil = require("../utils/campanhaAcao");
+const { temColuna } = require("../utils/schemaCache");
+
+// Destino do botao (migration 081) ausente: o servidor foi atualizado mas a migration nao rodou.
+const MSG_MIGRATION_081 = "Atualização do banco pendente: rode a migration 081 (node migrations/081_campanha_itens_acao.js) e reinicie o hotspot-api";
+const CAMPOS_ACAO = ["acao_tipo", "acao_valor", "acao_mensagem", "acao_rotulo"];
+const trazAcao = (body) => !!body && CAMPOS_ACAO.some((c) => Object.prototype.hasOwnProperty.call(body, c));
 
 // Colunas da migration 038 ausentes: o servidor foi atualizado mas a migration nao rodou.
 const MSG_MIGRATION_038 = "Atualização do banco pendente: rode a migration 038 (node migrations/038_campanhas_metricas_agenda.js) e reinicie o hotspot-api";
@@ -250,6 +257,16 @@ exports.uploadItem = async (req, res) => {
       removerArquivoUpload(req.file);
       return res.status(400).json({ error: invalido.erro });
     }
+    let acao = null;
+    if (trazAcao(req.body)) {
+      const r = acaoUtil.resolverAcao(req.body);
+      if (!r.ok) { removerArquivoUpload(req.file); return res.status(400).json({ error: r.erro }); }
+      if (!(await temColuna("campanha_itens", "acao_tipo"))) {
+        removerArquivoUpload(req.file);
+        return res.status(503).json({ error: MSG_MIGRATION_081 });
+      }
+      acao = r.valor;
+    }
 
     // Compute next ordem
     const [[ordemRow]] = await db.execute(
@@ -260,11 +277,12 @@ exports.uploadItem = async (req, res) => {
 
     const arquivo_url = `/uploads/campanhas/${req.empresa_id}/${campanha.id}/${req.file.filename}`;
 
+    const cols = ["campanha_id", "empresa_id", "tipo", "arquivo_url", "ordem", "duracao_segundos", "titulo", "link_destino"];
+    const vals = [campanha.id, req.empresa_id, meta.tipo, arquivo_url, ordem, duracao.valor, titulo.valor, acao ? acao.link_destino : link.valor];
+    if (acao) for (const c of CAMPOS_ACAO) { cols.push(c); vals.push(acao[c]); }
     const [result] = await db.execute(
-      `INSERT INTO campanha_itens
-         (campanha_id, empresa_id, tipo, arquivo_url, ordem, duracao_segundos, titulo, link_destino)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [campanha.id, req.empresa_id, meta.tipo, arquivo_url, ordem, duracao.valor, titulo.valor, link.valor]
+      `INSERT INTO campanha_itens (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+      vals
     );
     const [[item]] = await db.execute(
       "SELECT * FROM campanha_itens WHERE id = ? AND empresa_id = ?",
@@ -296,10 +314,25 @@ exports.atualizarItem = async (req, res) => {
     if (!r.ok) return res.status(400).json({ error: r.erro });
     sets.push("ci.duracao_segundos = ?"); params.push(r.valor);
   }
-  if (v.temCampo(body, "link_destino")) {
+  if (trazAcao(body)) {
+    // Destino estruturado: o link_destino e' SEMPRE gerado aqui (o do corpo e' ignorado).
+    if (!v.temCampo(body, "acao_tipo")) return res.status(400).json({ error: "Informe o tipo de ação do botão" });
+    const r = acaoUtil.resolverAcao(body);
+    if (!r.ok) return res.status(400).json({ error: r.erro });
+    if (!(await temColuna("campanha_itens", "acao_tipo"))) return res.status(503).json({ error: MSG_MIGRATION_081 });
+    for (const c of CAMPOS_ACAO) { sets.push(`ci.${c} = ?`); params.push(r.valor[c]); }
+    sets.push("ci.link_destino = ?"); params.push(r.valor.link_destino);
+  } else if (v.temCampo(body, "link_destino")) {
     const r = v.validarLink(body.link_destino);
     if (!r.ok) return res.status(400).json({ error: r.erro });
     sets.push("ci.link_destino = ?"); params.push(r.valor);
+    // Cliente antigo (so o link): mantem o destino estruturado coerente (Site ou nenhum).
+    if (await temColuna("campanha_itens", "acao_tipo")) {
+      sets.push("ci.acao_tipo = ?"); params.push(r.valor ? "site" : null);
+      sets.push("ci.acao_valor = ?"); params.push(r.valor);
+      sets.push("ci.acao_mensagem = ?"); params.push(null);
+      sets.push("ci.acao_rotulo = ?"); params.push(null);
+    }
   }
   if (!sets.length) return res.status(400).json({ error: "Nada para atualizar" });
 

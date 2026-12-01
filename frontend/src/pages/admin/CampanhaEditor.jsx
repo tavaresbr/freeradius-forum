@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import CampanhaResultados from "../../components/admin/CampanhaResultados";
 import CamposAgenda, { resumoAgenda } from "../../components/admin/CamposAgenda";
+import { ACOES, ACAO_NENHUMA, acaoPorId } from "../../constants/campanhaAcoes";
 
 const inputCls = "w-full bg-[#0d1117] border border-gray-700 text-white rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-500";
 
@@ -187,12 +188,34 @@ export default function CampanhaEditor() {
   const editar = (item, campo, v) =>
     setEdicoes((e) => ({ ...e, [item.id]: { ...(e[item.id] || {}), [campo]: v } }));
 
+  // Destino do botao do item (migration 081). Sem a coluna no item, o editor cai no campo de link antigo.
+  const temAcao = (item) => "acao_tipo" in item;
+  const acaoDe = (item) => {
+    const tipo = valor(item, "acao_tipo") || (item.link_destino ? "site" : "nenhum");
+    const legadoSite = !item.acao_tipo && item.link_destino ? item.link_destino : "";
+    const v = (campo, padrao = "") => {
+      const ed = edicoes[item.id];
+      if (ed && campo in ed) return ed[campo];
+      return item[campo] ?? padrao;
+    };
+    return { tipo, valor: v("acao_valor", legadoSite) || legadoSite, mensagem: v("acao_mensagem"), rotulo: v("acao_rotulo") };
+  };
+  // Escolher outro destino limpa os campos do anterior (so um destino por item); o texto do botao e' mantido.
+  const escolherAcao = (item, tipo) =>
+    setEdicoes((e) => ({ ...e, [item.id]: { ...(e[item.id] || {}), acao_tipo: tipo, acao_valor: "", acao_mensagem: "" } }));
+
   const salvarItem = async (item) => {
     const ed = edicoes[item.id];
     if (!ed) return;
     const corpo = {};
     if ("titulo" in ed) corpo.titulo = ed.titulo;
-    if ("link_destino" in ed) corpo.link_destino = ed.link_destino;
+    if (["acao_tipo", "acao_valor", "acao_mensagem", "acao_rotulo"].some((c) => c in ed)) {
+      const a = acaoDe(item);
+      corpo.acao_tipo = a.tipo;
+      corpo.acao_valor = a.valor;
+      corpo.acao_mensagem = a.mensagem;
+      corpo.acao_rotulo = a.rotulo;
+    } else if ("link_destino" in ed) corpo.link_destino = ed.link_destino;
     if ("duracao_segundos" in ed) corpo.duracao_segundos = ed.duracao_segundos;
     setSalvandoItem(item.id);
     try {
@@ -464,7 +487,78 @@ export default function CampanhaEditor() {
                           aria-label={`Duração do item ${index + 1}`}
                         />
                       </div>
-                      <div className="flex-1">
+                    </div>
+
+                    {temAcao(item) ? (() => {
+                      const a = acaoDe(item);
+                      const def = acaoPorId(a.tipo);
+                      return (
+                        <div className="space-y-2">
+                          <label className="block text-[11px] text-gray-500">Ao clicar no botão, abrir:</label>
+                          <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={`Destino do botão do item ${index + 1}`}>
+                            {[...ACOES, ACAO_NENHUMA].map((op) => {
+                              const ativo = a.tipo === op.id;
+                              return (
+                                <button
+                                  key={op.id}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={ativo}
+                                  onClick={() => escolherAcao(item, op.id)}
+                                  className={`px-2 py-1 rounded-full text-[11px] border ${ativo ? "bg-blue-600 border-blue-500 text-white" : "border-gray-700 text-gray-500 opacity-60 hover:opacity-100"}`}
+                                >
+                                  {op.nome}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {def && (
+                            <div className="rounded border border-gray-700 p-2 space-y-2">
+                              <div>
+                                <label className="block text-[11px] text-gray-500 mb-0.5">{def.valorRotulo}</label>
+                                <input
+                                  className={inputCls}
+                                  maxLength={500}
+                                  placeholder={def.valorDica}
+                                  value={a.valor}
+                                  onChange={(e) => editar(item, "acao_valor", e.target.value)}
+                                  aria-label={`${def.nome}: ${def.valorRotulo} (item ${index + 1})`}
+                                />
+                              </div>
+                              {def.msgRotulo && (
+                                <div>
+                                  <label className="block text-[11px] text-gray-500 mb-0.5">{def.msgRotulo}</label>
+                                  <textarea
+                                    className={inputCls}
+                                    rows={2}
+                                    maxLength={def.id === "email" ? 150 : 500}
+                                    placeholder={def.msgDica}
+                                    value={a.mensagem}
+                                    onChange={(e) => editar(item, "acao_mensagem", e.target.value)}
+                                    aria-label={`${def.nome}: ${def.msgRotulo} (item ${index + 1})`}
+                                  />
+                                </div>
+                              )}
+                              <div>
+                                <label className="block text-[11px] text-gray-500 mb-0.5">Texto do botão</label>
+                                <input
+                                  className={inputCls}
+                                  maxLength={40}
+                                  placeholder={def.botao}
+                                  value={a.rotulo}
+                                  onChange={(e) => editar(item, "acao_rotulo", e.target.value)}
+                                  aria-label={`Texto do botão do item ${index + 1}`}
+                                />
+                              </div>
+                              <div className="text-[11px] text-gray-500">
+                                Prévia: <span className="inline-block bg-white text-black font-semibold px-3 py-1 rounded-full">{a.rotulo || def.botao}</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })() : (
+                      <div>
                         <label className="block text-[11px] text-gray-500 mb-0.5">Link do botão "Saiba mais"</label>
                         <input
                           className={inputCls}
@@ -475,7 +569,7 @@ export default function CampanhaEditor() {
                           aria-label={`Link do item ${index + 1}`}
                         />
                       </div>
-                    </div>
+                    )}
 
                     {/* Actions */}
                     <div className="flex gap-2 pt-1">
