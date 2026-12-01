@@ -84,7 +84,9 @@ exports.obter = async (req, res) => {
       "SELECT * FROM campanha_itens WHERE campanha_id = ? AND empresa_id = ? ORDER BY ordem ASC, id ASC",
       [id, req.empresa_id]
     );
-    res.json({ success: true, data: { ...comDatas(campanha), itens } });
+    // O editor decide por aqui (e nao pela chave do item) se o seletor de destino do botao pode salvar: sem a migration 081 avisa.
+    const acao_disponivel = await temColuna("campanha_itens", "acao_tipo");
+    res.json({ success: true, data: { ...comDatas(campanha), itens, acao_disponivel } });
   } catch (err) {
     console.error("Erro ao obter campanha:", err);
     res.status(500).json({ error: "Erro ao obter campanha" });

@@ -204,3 +204,19 @@ test('atualizarItem: destino invalido => 400 e sem coluna (migration 081) => 503
     assert.ok(!db.calls.some((c) => /^UPDATE/.test(c.sql)));
   });
 });
+
+test('obter: devolve acao_disponivel conforme a migration 081 (o editor avisa quando falta)', async () => {
+  for (const presente of [true, false]) {
+    await comColunaAcao(presente, async () => {
+      const { ctrl } = montar((sql) => {
+        if (/FROM campanhas WHERE/.test(sql)) return [[{ id: 3, nome: 'x', data_inicio: null, data_fim: null }]];
+        if (/FROM campanha_itens/.test(sql)) return [[{ id: 9 }]];
+      });
+      const res = criarRes();
+      await ctrl.obter(req({ params: { id: '3' } }), res);
+      assert.strictEqual(res.statusCode, 200);
+      assert.strictEqual(res.body.data.acao_disponivel, presente);
+      assert.strictEqual(res.body.data.itens.length, 1);
+    });
+  }
+});
