@@ -157,3 +157,50 @@ test('listar: traz os portais que usam cada campanha (so da empresa)', async () 
   assert.match(db.calls[0].sql, /p\.empresa_id = c\.empresa_id/);
   assert.deepStrictEqual(db.calls[0].params, [7]);
 });
+
+// ── destino estruturado do botao (migration 081) ──
+function comColunaAcao(presente, fn) {
+  const sc = require('../../src/utils/schemaCache');
+  const orig = sc.temColuna;
+  sc.temColuna = async () => presente;
+  return Promise.resolve(fn()).finally(() => { sc.temColuna = orig; });
+}
+
+test('atualizarItem: destino WhatsApp gera o link no servidor e ignora link_destino do corpo', () => comColunaAcao(true, async () => {
+  const { db, ctrl } = montar((sql) => (/^UPDATE/.test(sql) ? [{ affectedRows: 1 }] : [[{ id: 9 }]]));
+  const res = criarRes();
+  await ctrl.atualizarItem(req({ params: { id: '3', itemId: '9' }, body: {
+    acao_tipo: 'whatsapp', acao_valor: '(93) 99234-2949', acao_mensagem: 'Oi', acao_rotulo: 'Chamar', link_destino: 'https://evil.com',
+  } }), res);
+  assert.strictEqual(res.statusCode, 200);
+  const up = db.calls.find((c) => /^UPDATE campanha_itens/.test(c.sql));
+  assert.ok(up.params.includes('https://wa.me/5593992342949?text=Oi'));
+  assert.ok(!up.params.includes('https://evil.com'));
+  assert.match(up.sql, /acao_tipo = \?/);
+}));
+
+test('atualizarItem: "nenhum" zera destino e link', () => comColunaAcao(true, async () => {
+  const { db, ctrl } = montar((sql) => (/^UPDATE/.test(sql) ? [{ affectedRows: 1 }] : [[{ id: 9 }]]));
+  const res = criarRes();
+  await ctrl.atualizarItem(req({ params: { id: '3', itemId: '9' }, body: { acao_tipo: 'nenhum' } }), res);
+  assert.strictEqual(res.statusCode, 200);
+  const up = db.calls.find((c) => /^UPDATE campanha_itens/.test(c.sql));
+  assert.deepStrictEqual(up.params.slice(0, 5), [null, null, null, null, null]);
+}));
+
+test('atualizarItem: destino invalido => 400 e sem coluna (migration 081) => 503, nada gravado', async () => {
+  await comColunaAcao(true, async () => {
+    const { db, ctrl } = montar(() => [[{ id: 9 }]]);
+    const res = criarRes();
+    await ctrl.atualizarItem(req({ params: { id: '3', itemId: '9' }, body: { acao_tipo: 'telegram', acao_valor: 'https://evil.com/x' } }), res);
+    assert.strictEqual(res.statusCode, 400);
+    assert.ok(!db.calls.some((c) => /^UPDATE/.test(c.sql)));
+  });
+  await comColunaAcao(false, async () => {
+    const { db, ctrl } = montar(() => [[{ id: 9 }]]);
+    const res = criarRes();
+    await ctrl.atualizarItem(req({ params: { id: '3', itemId: '9' }, body: { acao_tipo: 'site', acao_valor: 'https://a.com' } }), res);
+    assert.strictEqual(res.statusCode, 503);
+    assert.ok(!db.calls.some((c) => /^UPDATE/.test(c.sql)));
+  });
+});
