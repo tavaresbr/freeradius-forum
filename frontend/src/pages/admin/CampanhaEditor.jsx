@@ -189,7 +189,7 @@ export default function CampanhaEditor() {
     setEdicoes((e) => ({ ...e, [item.id]: { ...(e[item.id] || {}), [campo]: v } }));
 
   // Destino do botao do item (migration 081). Sem a coluna no item, o editor cai no campo de link antigo.
-  const temAcao = (item) => "acao_tipo" in item;
+  const acaoPronta = campanha?.acao_disponivel === true; // false/undefined = migration 081 pendente (ou backend antigo)
   const acaoDe = (item) => {
     const tipo = valor(item, "acao_tipo") || (item.link_destino ? "site" : "nenhum");
     const legadoSite = !item.acao_tipo && item.link_destino ? item.link_destino : "";
@@ -402,6 +402,14 @@ export default function CampanhaEditor() {
           mantenha textos e logos no centro, longe das bordas. Para vídeo, use MP4 (H.264) também em 9:16.
         </p>
 
+        {campanha.acao_disponivel !== true && (
+          <div role="alert" className="mb-4 rounded border border-yellow-400 bg-yellow-50 text-yellow-900 text-xs px-3 py-2">
+            <strong>Falta atualizar o banco para escolher o destino do botão (WhatsApp, Telegram…).</strong>{" "}
+            No servidor, rode <code className="bg-yellow-100 px-1 rounded">node migrations/081_campanha_itens_acao.js</code> na pasta
+            backend e reinicie o backend. Enquanto isso, o campo de link abaixo continua funcionando.
+          </div>
+        )}
+
         {envios.length > 0 && (
           <ul className="mb-4 space-y-2" aria-label="Envios">
             {envios.map((x) => (
@@ -489,7 +497,7 @@ export default function CampanhaEditor() {
                       </div>
                     </div>
 
-                    {temAcao(item) ? (() => {
+                    {(() => {
                       const a = acaoDe(item);
                       const def = acaoPorId(a.tipo);
                       return (
@@ -504,15 +512,16 @@ export default function CampanhaEditor() {
                                   type="button"
                                   role="radio"
                                   aria-checked={ativo}
+                                  disabled={!acaoPronta}
                                   onClick={() => escolherAcao(item, op.id)}
-                                  className={`px-2 py-1 rounded-full text-[11px] border ${ativo ? "bg-blue-600 border-blue-500 text-white" : "border-gray-700 text-gray-500 opacity-60 hover:opacity-100"}`}
+                                  className={`px-2 py-1 rounded-full text-[11px] border disabled:cursor-not-allowed ${ativo ? "bg-blue-600 border-blue-500 text-white" : "border-gray-700 text-gray-500 opacity-60 hover:opacity-100"}`}
                                 >
                                   {op.nome}
                                 </button>
                               );
                             })}
                           </div>
-                          {def && (
+                          {def && acaoPronta && (
                             <div className="rounded border border-gray-700 p-2 space-y-2">
                               <div>
                                 <label className="block text-[11px] text-gray-500 mb-0.5">{def.valorRotulo}</label>
@@ -557,7 +566,8 @@ export default function CampanhaEditor() {
                           )}
                         </div>
                       );
-                    })() : (
+                    })()}
+                    {!acaoPronta && (
                       <div>
                         <label className="block text-[11px] text-gray-500 mb-0.5">Link do botão "Saiba mais"</label>
                         <input
