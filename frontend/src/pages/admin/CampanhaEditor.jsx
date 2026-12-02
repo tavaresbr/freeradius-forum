@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import CampanhaResultados from "../../components/admin/CampanhaResultados";
 import CamposAgenda, { resumoAgenda } from "../../components/admin/CamposAgenda";
-import { ACOES, ACAO_NENHUMA, acaoPorId, dadosDoLinkWhatsapp } from "../../constants/campanhaAcoes";
+import { ACOES, ACAO_NENHUMA, acaoPorId, dadosDoLinkWhatsapp, formatarTelefoneBR, aplicarMascaraTelefone } from "../../constants/campanhaAcoes";
 
 // Estado do destino do botao de um item (puro): `ed` = edicoes ainda nao salvas daquele item.
 // O link antigo (item sem acao_tipo) so serve de valor inicial enquanto o admin NAO escolheu um destino; depois disso
@@ -551,8 +551,11 @@ export default function CampanhaEditor() {
                                   className={inputCls}
                                   maxLength={500}
                                   placeholder={def.valorDica}
-                                  value={a.valor}
-                                  onChange={(e) => editar(item, "acao_valor", e.target.value)}
+                                  value={def.mascara === "telefone" ? formatarTelefoneBR(a.valor) : a.valor}
+                                  inputMode={def.mascara === "telefone" ? "tel" : undefined}
+                                  onChange={(e) =>
+                                    editar(item, "acao_valor", def.mascara === "telefone" ? aplicarMascaraTelefone(e.target.value, formatarTelefoneBR(a.valor)) : e.target.value)
+                                  }
                                   aria-label={`${def.nome}: ${def.valorRotulo} (item ${index + 1})`}
                                 />
                               </div>
