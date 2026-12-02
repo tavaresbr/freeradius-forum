@@ -3,7 +3,23 @@ import { Link, useParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import CampanhaResultados from "../../components/admin/CampanhaResultados";
 import CamposAgenda, { resumoAgenda } from "../../components/admin/CamposAgenda";
-import { ACOES, ACAO_NENHUMA, acaoPorId } from "../../constants/campanhaAcoes";
+import { ACOES, ACAO_NENHUMA, acaoPorId, dadosDoLinkWhatsapp } from "../../constants/campanhaAcoes";
+
+// Estado do destino do botao de um item (puro): `ed` = edicoes ainda nao salvas daquele item.
+// O link antigo (item sem acao_tipo) so serve de valor inicial enquanto o admin NAO escolheu um destino; depois disso
+// um campo vazio fica vazio (antes o "|| link antigo" fazia o link voltar e travava o campo em todos os destinos).
+function estadoAcao(item, ed = {}) {
+  const escolheu = "acao_tipo" in ed;
+  const legado = !item.acao_tipo && item.link_destino ? item.link_destino : "";
+  const tipo = escolheu ? ed.acao_tipo : item.acao_tipo || (item.link_destino ? "site" : "nenhum");
+  const pegar = (campo, inicial = "") => (campo in ed ? ed[campo] : item[campo] ?? inicial);
+  return {
+    tipo,
+    valor: pegar("acao_valor", !escolheu && tipo === "site" ? legado : ""),
+    mensagem: pegar("acao_mensagem"),
+    rotulo: pegar("acao_rotulo"),
+  };
+}
 
 const inputCls = "w-full bg-[#0d1117] border border-gray-700 text-white rounded px-2 py-1 text-xs focus:outline-none focus:border-blue-500";
 
@@ -190,19 +206,25 @@ export default function CampanhaEditor() {
 
   // Destino do botao do item (migration 081). Sem a coluna no item, o editor cai no campo de link antigo.
   const acaoPronta = campanha?.acao_disponivel === true; // false/undefined = migration 081 pendente (ou backend antigo)
-  const acaoDe = (item) => {
-    const tipo = valor(item, "acao_tipo") || (item.link_destino ? "site" : "nenhum");
-    const legadoSite = !item.acao_tipo && item.link_destino ? item.link_destino : "";
-    const v = (campo, padrao = "") => {
-      const ed = edicoes[item.id];
-      if (ed && campo in ed) return ed[campo];
-      return item[campo] ?? padrao;
-    };
-    return { tipo, valor: v("acao_valor", legadoSite) || legadoSite, mensagem: v("acao_mensagem"), rotulo: v("acao_rotulo") };
-  };
-  // Escolher outro destino limpa os campos do anterior (so um destino por item); o texto do botao e' mantido.
-  const escolherAcao = (item, tipo) =>
-    setEdicoes((e) => ({ ...e, [item.id]: { ...(e[item.id] || {}), acao_tipo: tipo, acao_valor: "", acao_mensagem: "" } }));
+  const acaoDe = (item) => estadoAcao(item, edicoes[item.id]);
+  // Escolher outro destino mostra os campos DELE: o que ja foi digitado nesse destino volta (rascunhos), item antigo com link do
+  // WhatsApp/site pre-preenche WhatsApp/Site, senao vem vazio. O servidor grava so UM destino por item; o texto do botao e' mantido.
+  const escolherAcao = (item, novo) =>
+    setEdicoes((e) => {
+      const ed = e[item.id] || {};
+      const atual = estadoAcao(item, ed);
+      if (atual.tipo === novo) return e;
+      const rascunhos = { ...(ed.rascunhos || {}) };
+      if (atual.tipo !== "nenhum") rascunhos[atual.tipo] = { valor: atual.valor, mensagem: atual.mensagem };
+      const legado = !item.acao_tipo && item.link_destino ? item.link_destino : "";
+      let inicial = rascunhos[novo];
+      if (!inicial && novo === "site" && legado) inicial = { valor: legado, mensagem: "" };
+      if (!inicial && novo === "whatsapp") inicial = dadosDoLinkWhatsapp(legado);
+      return {
+        ...e,
+        [item.id]: { ...ed, rascunhos, acao_tipo: novo, acao_valor: inicial?.valor || "", acao_mensagem: inicial?.mensagem || "" },
+      };
+    });
 
   const salvarItem = async (item) => {
     const ed = edicoes[item.id];

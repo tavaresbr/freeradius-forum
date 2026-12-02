@@ -13,3 +13,16 @@ export const ACOES = [
 
 export const ACAO_NENHUMA = { id: "nenhum", nome: "Nenhum" };
 export const acaoPorId = (id) => ACOES.find((a) => a.id === id) || null;
+
+// Link antigo do WhatsApp (api.whatsapp.com/send?phone=..&text=.. ou wa.me/<numero>?text=..) -> { valor, mensagem }.
+// Serve para pre-preencher o destino WhatsApp de itens antigos; devolve null se nao for um link do WhatsApp.
+export function dadosDoLinkWhatsapp(url) {
+  let u;
+  try { u = new URL(String(url || "").trim()); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  if (!["api.whatsapp.com", "web.whatsapp.com", "wa.me"].includes(host)) return null;
+  const doCaminho = host === "wa.me" ? u.pathname.replace(/\D/g, "") : "";
+  const numero = (u.searchParams.get("phone") || doCaminho).replace(/\D/g, "");
+  if (!numero) return null;
+  return { valor: numero, mensagem: u.searchParams.get("text") || "" };
+}
