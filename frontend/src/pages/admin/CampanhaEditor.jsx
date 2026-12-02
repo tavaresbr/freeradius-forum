@@ -205,7 +205,12 @@ export default function CampanhaEditor() {
     setEdicoes((e) => ({ ...e, [item.id]: { ...(e[item.id] || {}), [campo]: v } }));
 
   // Destino do botao do item (migration 081). Sem a coluna no item, o editor cai no campo de link antigo.
-  const acaoPronta = campanha?.acao_disponivel === true; // false/undefined = migration 081 pendente (ou backend antigo)
+  // true = coluna existe; false = migration 081 pendente (so aqui aparece o aviso); undefined = backend ANTIGO (ainda nao manda o campo):
+  // comporta-se como antes (pronto se algum item ja traz acao_tipo) e NAO acusa migration, que pode ate ja ter rodado.
+  const migrationFalta = campanha?.acao_disponivel === false;
+  const acaoPronta =
+    campanha?.acao_disponivel === true ||
+    (campanha?.acao_disponivel === undefined && (campanha?.itens || []).some((i) => "acao_tipo" in i));
   const acaoDe = (item) => estadoAcao(item, edicoes[item.id]);
   // Escolher outro destino mostra os campos DELE: o que ja foi digitado nesse destino volta (rascunhos), item antigo com link do
   // WhatsApp/site pre-preenche WhatsApp/Site, senao vem vazio. O servidor grava so UM destino por item; o texto do botao e' mantido.
@@ -424,7 +429,7 @@ export default function CampanhaEditor() {
           mantenha textos e logos no centro, longe das bordas. Para vídeo, use MP4 (H.264) também em 9:16.
         </p>
 
-        {campanha.acao_disponivel !== true && (
+        {migrationFalta && (
           <div role="alert" className="mb-4 rounded border border-yellow-400 bg-yellow-50 text-yellow-900 text-xs px-3 py-2">
             <strong>Falta atualizar o banco para escolher o destino do botão (WhatsApp, Telegram…).</strong>{" "}
             No servidor, rode <code className="bg-yellow-100 px-1 rounded">node migrations/081_campanha_itens_acao.js</code> na pasta
@@ -519,7 +524,7 @@ export default function CampanhaEditor() {
                       </div>
                     </div>
 
-                    {(() => {
+                    {(acaoPronta || migrationFalta) && (() => {
                       const a = acaoDe(item);
                       const def = acaoPorId(a.tipo);
                       return (
