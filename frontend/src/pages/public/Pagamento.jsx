@@ -1,6 +1,7 @@
 import { useParams, useSearchParams } from "react-router-dom";
 import React, { useEffect, useRef, useState } from "react";
 import { redirecionarHotspot, limparCpf } from "../../utils/hotspotRedirect";
+import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 
 // O usuario do RADIUS e' separado por empresa (e<id>_<cpf>); o CPF e' a parte depois do prefixo.
@@ -94,6 +95,14 @@ export default function Pagamento() {
   // whatsapp template). Sem ele o backend cai pro mikrotiks.portal_id que e'
   // o portal Login - aplica configs erradas no plano.
   const portalId = searchParams.get("portal_id");
+
+  // Raio de borda e fonte configurados no portal de planos (so estilo; falha = visual padrao).
+  const [cfg, setCfg] = useState({});
+  useEffect(() => {
+    if (!empresaId) return;
+    fetch(`/api/portal-config/planos?empresa_id=${encodeURIComponent(empresaId)}`)
+      .then((r) => r.json()).then((c) => setCfg(c && typeof c === "object" ? c : {})).catch(() => {});
+  }, [empresaId]);
 
   // Buscar plano
   useEffect(() => {
@@ -463,7 +472,7 @@ export default function Pagamento() {
     let dataNasc = "";
     try { dataNasc = sessionStorage.getItem(`hs_dn_${clienteId}`) || ""; } catch { /* sem storage */ }
     return (
-      <div className="min-h-screen bg-green-50 flex flex-col items-center justify-center px-4">
+      <div className="min-h-screen bg-green-50 flex flex-col items-center justify-center px-4" {...atributosPortal(cfg)} style={estiloPortal(cfg)}>
         <div className="bg-white rounded-2xl shadow-lg p-8 max-w-md w-full space-y-4">
           <div className="text-center">
             <div className="text-5xl mb-2">&#10004;</div>
@@ -493,7 +502,7 @@ export default function Pagamento() {
 
   if (pagamentoAprovado) {
     return (
-      <div className="min-h-screen bg-green-50 flex flex-col items-center justify-center px-4">
+      <div className="min-h-screen bg-green-50 flex flex-col items-center justify-center px-4" {...atributosPortal(cfg)} style={estiloPortal(cfg)}>
         <div className="bg-white rounded-2xl shadow-lg p-8 text-center max-w-md">
           <div className="text-5xl mb-4">&#10004;</div>
           <h2 className="text-2xl font-bold text-green-700 mb-2">Pagamento Aprovado!</h2>
@@ -505,7 +514,7 @@ export default function Pagamento() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-100 flex flex-col items-center px-4 py-10">
+    <div className="min-h-screen bg-gray-100 flex flex-col items-center px-4 py-10" {...atributosPortal(cfg)} style={estiloPortal(cfg)}>
       <h1 className="text-2xl font-semibold text-gray-800 mb-4">Pagamento do Plano</h1>
 
       {sessaoTrial && (
