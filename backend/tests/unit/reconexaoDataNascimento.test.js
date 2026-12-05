@@ -14,10 +14,11 @@ const CPF = '529.982.247-25';
 const PLANO = { id: 9, duracao_minutos: 5, velocidade_down: 2, velocidade_up: 1, mikrotik_id: 3, shared_users: 1, end_hotspot: 'hs.local' };
 
 // dob: { total, iguais } devolvido pelo COUNT; saldo: true => radcheck com Max-All-Session sobrando
-function montarDb({ existing, dob = { total: 0, iguais: 0 }, saldo = false, senhaSalva = 'senhaReal9', confirmado = true, dispositivoUsou = false, planoDoAcesso = null } = {}) {
+function montarDb({ existing, dob = { total: 0, iguais: 0 }, saldo = false, senhaSalva = 'senhaReal9', confirmado = true, dispositivoUsou = false, planoDoAcesso = null, empresaDoAcesso = null } = {}) {
   return criarDb(async (sql) => {
     // este aparelho (MAC) ja conectou com o username? / qual plano e' o acesso ativo (LGPD/Lead = gratis)
     if (/FROM radacct WHERE username = \? AND LOWER/.test(sql)) return [dispositivoUsou ? [{ 1: 1 }] : []];
+    if (/SELECT empresa_id FROM radius_users/.test(sql)) return [empresaDoAcesso ? [{ empresa_id: empresaDoAcesso }] : []];
     if (/FROM radius_users ru JOIN planos/.test(sql)) return [planoDoAcesso ? [{ nome: planoDoAcesso }] : []];
     // confirmado = existe pagamento aprovado com o CPF (cadastro NAO provisorio)
     if (/FROM pagamentos/.test(sql)) return [confirmado ? [{ 1: 1 }] : []];
@@ -572,6 +573,20 @@ test('bloqueiaReliberacao: acesso gratis (LGPD/Lead) pode ser regravado; pago/ad
   assert.strictEqual(await run('Plano 30 dias', true), true);
   assert.strictEqual(await run(null, true), true);
   assert.strictEqual(await run('Plano 30 dias', false), false, 'sem saldo ativo nada a proteger');
+});
+
+test('bloqueiaReliberacao: acesso pago ativo de OUTRA empresa fica protegido mesmo com titular verificado', async () => {
+  const run = async ({ empresaDoAcesso, planoDoAcesso = 'Plano 30 dias', saldo = true, empresaId = 5 }) => {
+    limparCache();
+    const m = carregar('src/utils/leadUtils.js', { db: montarDb({ saldo, planoDoAcesso, empresaDoAcesso }) });
+    return m.bloqueiaReliberacao({ username: '52998224725', titularVerificado: true, empresaId });
+  };
+  assert.strictEqual(await run({ empresaDoAcesso: 9 }), true, 'pago e ativo em outra empresa');
+  assert.strictEqual(await run({ empresaDoAcesso: 5 }), false, 'mesma empresa: titular verificado segue livre');
+  assert.strictEqual(await run({ empresaDoAcesso: null }), false, 'sem registro em radius_users: como antes');
+  assert.strictEqual(await run({ empresaDoAcesso: 9, saldo: false }), false, 'sem saldo ativo nada a proteger');
+  assert.strictEqual(await run({ empresaDoAcesso: 9, planoDoAcesso: 'LGPD' }), false, 'acesso gratis pode ser regravado');
+  assert.strictEqual(await run({ empresaDoAcesso: 9, empresaId: null }), false, 'sem empresa informada: como antes');
 });
 
 test('dispositivoJaUsouAcesso: compara o MAC normalizado no radacct do username; MAC invalido nem consulta', async () => {

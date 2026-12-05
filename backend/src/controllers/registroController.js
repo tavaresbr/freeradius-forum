@@ -97,6 +97,7 @@ exports.registrarEmpresa = async (req, res) => {
         empresa_id: empresaId,
         empresa_slug: slug,
         role: "owner",
+        pv: require("../utils/sessaoAdmin").versaoSenha(hashedPassword),
       },
       process.env.JWT_SECRET,
       { expiresIn: "1d" }

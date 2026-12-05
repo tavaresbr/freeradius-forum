@@ -13,6 +13,8 @@ const { credenciaisRoteador } = require("../utils/roteadorAdmin");
 const { checarLimiteSeguro } = require("../utils/assinatura");
 const { trilhaDaEmpresa } = require("../utils/trilhaAtivacao");
 const { criarPlanoPadraoEquipamento } = require("../utils/empresaSetup");
+const { ipGatewayValido, controllerPermitido } = require("../utils/destinoGateway");
+const { temColuna } = require("../utils/schemaCache");
 
 // FreeRADIUS só lê NAS clients na inicialização, precisamos recarregar após mudanças
 function reloadFreeRADIUS() {
@@ -39,7 +41,7 @@ const { TIPOS_GATEWAY } = require("../constants/tiposGateway");
  *  - unifi: nome, ip, controller_url, api_user, api_pass. Sem NAS (API + polling,
  *    accounting RADIUS do UniFi nao e' confiavel — ver UnifiDriver).
  */
-function validarGateway(body) {
+function validarGateway(body, { ipAtual } = {}) {
   const tipo = TIPOS_GATEWAY.includes(body.tipo) ? body.tipo : "mikrotik";
   const {
     nome, ip, usuario, senha, porta, end_hotspot, portal_id,
@@ -48,6 +50,11 @@ function validarGateway(body) {
   } = body;
 
   if (!nome || !ip) return { erro: "Nome e IP são obrigatórios." };
+  // O servidor conecta nesse IP e ele vira o cliente RADIUS (nas.nasname): so IP literal, nunca o
+  // proprio servidor. IP ja gravado e nao alterado nao e' reavaliado (nao trava a edicao de cadastro antigo).
+  if (typeof ip !== "string" || (ip.trim() !== String(ipAtual == null ? "" : ipAtual).trim() && !ipGatewayValido(ip))) {
+    return { erro: "IP do equipamento inválido. Informe um endereço IP (ex.: 10.8.0.5) que não seja o do próprio servidor." };
+  }
 
   if (tipo === "mikrotik") {
     if (!usuario || !senha || !porta) return { erro: "Usuário, senha e porta são obrigatórios para MikroTik." };
@@ -76,7 +83,7 @@ function validarGateway(body) {
     dados: {
       tipo,
       nome,
-      ip,
+      ip: ip.trim(),
       usuario: usuario || null,
       senha: senha || null,
       porta: porta || null,
@@ -147,6 +154,10 @@ router.post("/", async (req, res) => {
 
     if (!(await portalDaEmpresa(dados.portal_id, req.empresa_id))) {
       return res.status(400).json({ message: "Portal inválido." });
+    }
+    if (dados.controller_url) {
+      const destino = await controllerPermitido(dados.controller_url);
+      if (!destino.ok) return res.status(400).json({ message: destino.motivo });
     }
 
     // Verificar se já existe gateway com esse IP na empresa
@@ -223,7 +234,17 @@ router.get("/vpn-disponiveis", async (req, res) => {
       return res.json({ peers: [], aviso: "Não foi possível consultar a VPN agora." });
     }
     const cred = credenciaisRoteador();
-    res.json({ peers: peersLivres(peers, usados.map((r) => r.ip)), total: peers.length, ...(cred.senha ? { credenciais_padrao: cred } : {}) });
+    // Cada peer novo tem a PROPRIA senha de roteador. A senha unica do .env so vai a empresa que ainda tem
+    // peer MikroTik antigo (sem senha propria): empresa nova nunca chega a conhece-la.
+    let senhas = new Map();
+    let temAntigo = true;
+    if (cred.senha && (await temColuna("empresa_vpn_peers", "senha_roteador"))) {
+      const [linhas] = await db.execute("SELECT wg_client_id, senha_roteador FROM empresa_vpn_peers WHERE empresa_id = ?", [req.empresa_id]);
+      senhas = new Map(linhas.filter((l) => l.senha_roteador).map((l) => [l.wg_client_id, l.senha_roteador]));
+      temAntigo = peers.some((p) => (p.tipo || "mikrotik") === "mikrotik" && !senhas.has(p.id));
+    }
+    const comSenha = peers.map((p) => (senhas.has(p.id) ? { ...p, usuario_roteador: cred.usuario, senha_roteador: senhas.get(p.id) } : p));
+    res.json({ peers: peersLivres(comSenha, usados.map((r) => r.ip)), total: peers.length, ...(cred.senha && temAntigo ? { credenciais_padrao: cred } : {}) });
   } catch (err) {
     console.error("Erro em /vpn-disponiveis:", err.message);
     res.status(500).json({ message: "Erro ao buscar peers da VPN." });
@@ -286,7 +307,7 @@ router.put("/:id", async (req, res) => {
 
     // Tipo e' travado na edicao (mudar tipo deixaria NAS/portal em estado inconsistente)
     // Segredo vazio/mascarado no corpo = manter o gravado (a lista devolve so a mascara).
-    const { erro, dados } = validarGateway({ ...preservarSegredos(req.body, atual), tipo: atual.tipo || "mikrotik" });
+    const { erro, dados } = validarGateway({ ...preservarSegredos(req.body, atual), tipo: atual.tipo || "mikrotik" }, { ipAtual: atual.ip });
     if (erro) return res.status(400).json({ message: erro });
 
     // Omada: os campos da API do controller sao gerenciados por /:id/omada-api —
@@ -303,6 +324,10 @@ router.put("/:id", async (req, res) => {
 
     if (!(await portalDaEmpresa(dados.portal_id, req.empresa_id))) {
       return res.status(400).json({ message: "Portal inválido." });
+    }
+    if (dados.controller_url && String(dados.controller_url) !== String(atual.controller_url || "")) {
+      const destino = await controllerPermitido(dados.controller_url);
+      if (!destino.ok) return res.status(400).json({ message: destino.motivo });
     }
     // Trocar para o IP que ja e NAS de outra empresa tomaria o NAS (IP + secret) dela.
     if (usaRadius(dados) && String(dados.ip).trim() !== String(atual.ip || "").trim()) {
@@ -384,6 +409,9 @@ router.put("/:id/omada-api", async (req, res) => {
     if (!controller_url || !api_user || !api_pass) {
       return res.status(400).json({ message: "Informe URL do controller, usuário e senha do admin local." });
     }
+
+    const destino = await controllerPermitido(controller_url);
+    if (!destino.ok) return res.status(400).json({ message: destino.motivo });
 
     // Auto-descobre o omadacId (tambem valida que a URL e' mesmo um controller)
     let info;

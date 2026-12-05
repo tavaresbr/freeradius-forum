@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const Admin = require('../models/Admin')
 const { getPermissoesConsolidadas, MODULOS } = require('./grupoPermissaoController')
+const { versaoSenha, estadoDoAdmin } = require('../utils/sessaoAdmin')
 
 // Role valida na empresa ativa: super_admin e a role "da casa" (admins.role) valem como estao; em outra
 // empresa vale o papel do vinculo (admin_empresas.role). Antes a role global era levada para qualquer empresa
@@ -56,7 +57,8 @@ async function loginInterno(req, res) {
       empresa_id: empresaAtiva?.id || user.empresa_id,
       empresa_slug: empresaAtiva?.slug || user.empresa_slug || 'default',
       empresa_nome: empresaAtiva?.nome || user.empresa_nome || 'Empresa Padrão',
-      role: roleNaEmpresa(user, empresaAtiva)
+      role: roleNaEmpresa(user, empresaAtiva),
+      pv: versaoSenha(user.password) // trocar a senha invalida este token (middleware/auth.js)
     },
     process.env.JWT_SECRET,
     { expiresIn: '1d' }
@@ -111,6 +113,8 @@ exports.switchEmpresa = async (req, res) => {
 
     // Role/empresa "da casa" vem do banco (o token pode ja carregar o papel de outra empresa).
     const home = await Admin.findById(adminId)
+    const estado = await estadoDoAdmin(adminId, { semCache: true })
+    if (!estado) return res.status(401).json({ error: 'Sessão inválida. Faça login novamente.' })
 
     const newToken = jwt.sign(
       {
@@ -119,7 +123,8 @@ exports.switchEmpresa = async (req, res) => {
         empresa_id: empresaData.id,
         empresa_slug: empresaData.slug,
         empresa_nome: empresaData.nome,
-        role: roleNaEmpresa(home || { role: req.user.role }, empresaData)
+        role: roleNaEmpresa(home || { role: req.user.role }, empresaData),
+        pv: estado.pv
       },
       process.env.JWT_SECRET,
       { expiresIn: '1d' }

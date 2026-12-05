@@ -127,7 +127,7 @@ exports.lgpdLogin = async (req, res) => {
 
     // Re-liberar troca senha e plano do username: recusa se ele ja tem acesso ativo e o
     // titular nao foi verificado (cadastro legado sem data, ou CPF ainda sem lead).
-    if (await bloqueiaReliberacao({ username, titularVerificado, usernameEhMac: !cpfLimpo })) {
+    if (await bloqueiaReliberacao({ username, titularVerificado, usernameEhMac: !cpfLimpo, empresaId })) {
       return res.status(409).json({ message: MSG_ACESSO_ATIVO, requer_data_nascimento: true });
     }
 

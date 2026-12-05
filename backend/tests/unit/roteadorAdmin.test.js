@@ -20,7 +20,7 @@ test('usuario admin: so troca a senha (sem /user add)', () => {
 test('usuario dedicado: cria se faltar, limita a VPN, escapa aspas e nao mexe no admin', () => {
   const l = linhasUsuarioRoteador('painel', 'a"b$c');
   assert.strictEqual(l.length, 2);
-  assert.match(l[0], /\/user find name="painel"\]\]=0\) do=\{ \/user add name="painel" group=full address=10\.8\.0\.0\/24/);
+  assert.match(l[0], /\/user find name="painel"\]\]=0\) do=\{ \/user add name="painel" group=full address=10\.8\.0\.1\/32/);
   assert.ok(l[0].includes('password="a\\22b\\24c"'));
   assert.ok(l[0].includes('else={ /user set [find name="painel"]'));
   assert.ok(!l.join('\n').includes('disabled'));

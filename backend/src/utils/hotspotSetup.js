@@ -1216,6 +1216,22 @@ async function aplicarPadroesHotspot(mikrotik, criarConexao = (opcoes) => new Ro
         await conn.write("/ip/hotspot/set", [`=.id=${h[".id"]}`, `=addresses-per-mac=${HOTSPOT_PADROES.addressesPerMac}`]);
       }
     });
+    // Roteador na VPN: os outros enderecos 10.8.0.x sao roteadores de OUTRAS empresas. Descarta o que chega
+    // pela wg-hotspot e nao vem do servidor (10.8.0.1). Nunca atinge o painel (que fala a partir do 10.8.0.1 ou
+    // por outra interface). Sem a interface wg-hotspot nao faz nada; leitura que falha nao vira escrita.
+    await aplicar("firewall VPN", async () => {
+      const ifaces = await conn.write("/interface/print").catch(() => null);
+      if (!Array.isArray(ifaces)) throw new Error("nao consegui ler as interfaces");
+      if (!ifaces.some((i) => i.name === "wg-hotspot")) return;
+      const regras = await conn.write("/ip/firewall/filter/print").catch(() => null);
+      if (!Array.isArray(regras)) throw new Error("nao consegui ler o firewall");
+      for (const [chain, comment] of [["input", "Bloqueia outros peers da VPN"], ["forward", "Bloqueia outros peers da VPN (forward)"]]) {
+        if (regras.some((r) => r.comment === comment)) continue;
+        await conn.write("/ip/firewall/filter/add", [
+          `=chain=${chain}`, "=action=drop", "=in-interface=wg-hotspot", "=src-address=!10.8.0.1", `=comment=${comment}`,
+        ]);
+      }
+    });
 
     return avisos.length
       ? { ok: false, mensagem: avisos.join(" | ") }

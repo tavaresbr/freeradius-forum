@@ -221,7 +221,7 @@ exports.leadLogin = async (req, res) => {
 
     // Re-liberar troca senha e plano do username (telefone/e-mail/MAC): recusa se ele ja
     // tem acesso ativo e nao e' o username do titular verificado deste lead.
-    if (await bloqueiaReliberacao({ username, titularVerificado, usernameEhMac: username === mac })) {
+    if (await bloqueiaReliberacao({ username, titularVerificado, usernameEhMac: username === mac, empresaId })) {
       return res.status(409).json({ message: MSG_ACESSO_ATIVO, requer_data_nascimento: true });
     }
 

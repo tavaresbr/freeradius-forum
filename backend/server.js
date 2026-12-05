@@ -43,7 +43,6 @@ const whatsappRoutes = require("./src/routes/whatsappRoutes");
 const promocaoWhatsappRoutes = require("./src/routes/promocaoWhatsappRoutes");
 const atendimentoRoutes = require("./src/routes/atendimentoRoutes");
 const { receberWebhook: receberWebhookWhatsapp } = require("./src/controllers/atendimentoController");
-const authTempRoutes = require("./src/routes/authTempRoutes");
 const limpezaRoutes = require("./src/routes/limpezaRoutes");
 const radiusLogsRoutes = require("./src/routes/radiusLogsRoutes");
 const adminUserRoutes = require("./src/routes/adminUserRoutes");
@@ -92,7 +91,8 @@ app.use(helmet({
 }))
 
 // CORS com allowlist. Origens permitidas via env CORS_ORIGINS (separadas por
-// virgula) + localhost pra dev. Requisicoes sem Origin (curl, apps, webhooks
+// virgula). localhost nao e' mais liberado sozinho: o dev do Vite usa proxy (mesma origem);
+// quem precisar lista http://localhost:5173 em CORS_ORIGINS. Requisicoes sem Origin (curl, apps, webhooks
 // server-to-server) sao permitidas. Origens cross-site nao listadas nao recebem
 // os cabecalhos CORS (o browser bloqueia a leitura); same-origin nunca passa por
 // CORS, entao painel/portais no mesmo dominio funcionam normalmente.
@@ -101,8 +101,10 @@ const corsAllowlist = (process.env.CORS_ORIGINS || '')
 const corsOptions = {
   origin(origin, cb) {
     if (!origin) return cb(null, true)
+    // Portal customizado roda em sandbox (origem opaca): o navegador manda Origin "null". Pode ler a API
+    // publica como qualquer curl; nao ha cookie de sessao e o token do painel fica fora do alcance dele.
+    if (origin === 'null') return cb(null, true)
     if (corsAllowlist.includes(origin)) return cb(null, true)
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return cb(null, true)
     return cb(null, false)
   },
 }
@@ -125,7 +127,6 @@ app.use('/api/admin/login', loginLimiter, loginPorContaLimiter)         // login
 app.use('/api/auth/login', loginLimiter, loginPorContaLimiter)          // login admin (authRoutes)
 app.get('/api/suporte', publicApiLimiter, require('./src/controllers/suporteController').publico)
 app.use('/api/suporte/chat', auth, tenant, require('./src/routes/suporteChatRoutes'))   // chat do balao (qualquer admin logado, mesmo com assinatura vencida)   // balao de suporte (so dados de exibicao)
-app.use('/api/auth/temp', publicApiLimiter)       // acesso temporario
 app.use('/api/login-portal/auth', publicApiLimiter)   // login portal wifi (muitos clientes por IP do estabelecimento)
 app.use('/api/site', sitePedidoLimiter)         // pedido de contratacao do site
 app.use('/api/registro', registroLimiter)         // registro de empresa
@@ -136,7 +137,6 @@ app.use('/api/pagamentos', publicApiLimiter)      // captive portal (gerar/statu
 // --- Rotas públicas (sem auth) ---
 app.use('/api/admin', adminRoutes)          // Login
 app.use('/api/auth', authRoutes)            // Auth
-app.use('/api/auth', authTempRoutes)        // Acesso temporário
 app.use("/api/planos-publicos", leituraPortalLimiter, planPublicRoutes);
 app.use("/api/pagamentos", pagamentoRoutes);  // Inclui webhook público
 app.use("/api/sessao", cadastroPortalLimiter, somentePrimitivos, sessaoRoutes);          // desconectar sessao anterior (CPF + data de nascimento)
@@ -638,7 +638,8 @@ app.get("/hotspot/redirect/:mikrotikId", async (req, res) => {
       // CSP basica pra HTML de portal (conteudo controlado pelo tenant): impede
       // enquadramento (clickjacking) e nosniff. Mantem inline pra nao quebrar os
       // portais existentes que dependem de <script>/<style> embutidos.
-      res.setHeader("Content-Security-Policy", "default-src 'self' https:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self' 'unsafe-inline' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:");
+      // `sandbox`: o script do portal roda em origem opaca e nao le o token do painel (ver utils/cspPortal.js).
+      res.setHeader("Content-Security-Policy", require("./src/utils/cspPortal").cspPortalCustom());
       res.setHeader("X-Frame-Options", "DENY");
       res.setHeader("X-Content-Type-Options", "nosniff");
       return res.send(html);
@@ -766,9 +767,11 @@ app.get('/emergency', (req, res) => {
 });
 const systemBackupCtrl = require('./src/controllers/systemBackupController');
 const authorizeEmergency = require('./src/middleware/authorize');
-app.get('/api/emergency/backups', auth, authorizeEmergency('super_admin'), systemBackupCtrl.listarBackups);
-app.post('/api/emergency/backup', auth, authorizeEmergency('super_admin'), systemBackupCtrl.criarBackup);
-app.post('/api/emergency/restore/:id', auth, authorizeEmergency('super_admin'), systemBackupCtrl.restaurarBackup);
+// Backup/restauracao sao do dono da plataforma, como em /api/system-backup (antes bastava ser super_admin).
+const exigeDonoEmergency = require('./src/middleware/exigeDonoPlataforma');
+app.get('/api/emergency/backups', auth, authorizeEmergency('super_admin'), exigeDonoEmergency, systemBackupCtrl.listarBackups);
+app.post('/api/emergency/backup', auth, authorizeEmergency('super_admin'), exigeDonoEmergency, systemBackupCtrl.criarBackup);
+app.post('/api/emergency/restore/:id', auth, authorizeEmergency('super_admin'), exigeDonoEmergency, systemBackupCtrl.restaurarBackup);
 
 try {
   const { ensureFreeradiusDict } = require('./src/utils/ensureFreeradiusDict');

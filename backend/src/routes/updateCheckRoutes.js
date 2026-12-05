@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../../db');
 const { validarAssinatura } = require('../controllers/hotmartController');
+const { chavePrivada, assinarPacote } = require('../utils/assinaturaUpdate');
 
 // POST /api/updates/check
 // Called by student servers - NO auth required
@@ -26,7 +27,7 @@ router.post('/check', async (req, res) => {
     res.json({ authorized: true, updates });
   } catch (err) {
     console.error('updateCheck /check error:', err);
-    res.status(500).json({ authorized: false, message: err.message });
+    res.status(500).json({ authorized: false, message: 'Erro ao consultar atualizações' });
   }
 });
 
@@ -63,10 +64,17 @@ router.post('/download/:updateId', async (req, res) => {
       [updateId]
     );
 
-    res.json({ id: update.id, descricao: update.descricao, files, migrations });
+    // Assina o pacote (UPDATE_SIGNING_KEY no .env do mestre): quem recebe confere antes de gravar qualquer coisa.
+    // O resumo e' feito sobre o que realmente trafega (ida e volta por JSON).
+    const pacote = JSON.parse(JSON.stringify({ files, migrations }));
+    const privada = chavePrivada();
+    const assinatura = privada ? assinarPacote(update.id, pacote.files, pacote.migrations, privada) : undefined;
+    if (!privada) console.warn('[updates] UPDATE_SIGNING_KEY nao configurada: pacote enviado SEM assinatura');
+
+    res.json({ id: update.id, descricao: update.descricao, files: pacote.files, migrations: pacote.migrations, assinatura });
   } catch (err) {
     console.error('updateCheck /download error:', err);
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: 'Erro ao baixar atualização' });
   }
 });
 
