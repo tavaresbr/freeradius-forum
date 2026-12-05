@@ -14,6 +14,7 @@ const { checarLimiteSeguro } = require("../utils/assinatura");
 const { trilhaDaEmpresa } = require("../utils/trilhaAtivacao");
 const { criarPlanoPadraoEquipamento } = require("../utils/empresaSetup");
 const { ipGatewayValido, controllerPermitido } = require("../utils/destinoGateway");
+const { temColuna } = require("../utils/schemaCache");
 
 // FreeRADIUS só lê NAS clients na inicialização, precisamos recarregar após mudanças
 function reloadFreeRADIUS() {
@@ -233,7 +234,17 @@ router.get("/vpn-disponiveis", async (req, res) => {
       return res.json({ peers: [], aviso: "Não foi possível consultar a VPN agora." });
     }
     const cred = credenciaisRoteador();
-    res.json({ peers: peersLivres(peers, usados.map((r) => r.ip)), total: peers.length, ...(cred.senha ? { credenciais_padrao: cred } : {}) });
+    // Cada peer novo tem a PROPRIA senha de roteador. A senha unica do .env so vai a empresa que ainda tem
+    // peer MikroTik antigo (sem senha propria): empresa nova nunca chega a conhece-la.
+    let senhas = new Map();
+    let temAntigo = true;
+    if (cred.senha && (await temColuna("empresa_vpn_peers", "senha_roteador"))) {
+      const [linhas] = await db.execute("SELECT wg_client_id, senha_roteador FROM empresa_vpn_peers WHERE empresa_id = ?", [req.empresa_id]);
+      senhas = new Map(linhas.filter((l) => l.senha_roteador).map((l) => [l.wg_client_id, l.senha_roteador]));
+      temAntigo = peers.some((p) => (p.tipo || "mikrotik") === "mikrotik" && !senhas.has(p.id));
+    }
+    const comSenha = peers.map((p) => (senhas.has(p.id) ? { ...p, usuario_roteador: cred.usuario, senha_roteador: senhas.get(p.id) } : p));
+    res.json({ peers: peersLivres(comSenha, usados.map((r) => r.ip)), total: peers.length, ...(cred.senha && temAntigo ? { credenciais_padrao: cred } : {}) });
   } catch (err) {
     console.error("Erro em /vpn-disponiveis:", err.message);
     res.status(500).json({ message: "Erro ao buscar peers da VPN." });

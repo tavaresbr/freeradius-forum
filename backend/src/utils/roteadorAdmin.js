@@ -14,10 +14,18 @@ function emStringRouterOS(texto) {
   return String(texto).replace(/["\\$\[\]?]/g, (c) => "\\" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
 }
 
+// Senha propria de cada roteador (uma por peer da VPN). Antes a mesma ROUTER_ADMIN_PASSWORD ia no script
+// de TODAS as empresas: quem via o proprio script sabia a senha dos roteadores das outras.
+// base64url: so letras, numeros, - e _ (nao precisa de escape no RouterOS).
+function gerarSenhaRoteador() {
+  return require("crypto").randomBytes(15).toString("base64url");
+}
+
 // Linhas RouterOS que definem a conta usada pelo painel. Com "admin" so troca a senha (comportamento
-// original). Com outro nome cria a conta se faltar (idempotente), limitada a rede da VPN; o admin
+// original). Com outro nome cria a conta se faltar (idempotente), limitada ao SERVIDOR da VPN (10.8.0.1,
+// nunca a faixa toda: os outros peers sao roteadores de outras empresas); o admin
 // nao e' desativado (o dono ainda usa o Winbox).
-function linhasUsuarioRoteador(usuario, senha, rede = "10.8.0.0/24") {
+function linhasUsuarioRoteador(usuario, senha, rede = "10.8.0.1/32") {
   const u = emStringRouterOS(usuario);
   const p = emStringRouterOS(senha);
   if (usuario === "admin") return [`/user set [find name="${u}"] password="${p}"`];
@@ -27,4 +35,4 @@ function linhasUsuarioRoteador(usuario, senha, rede = "10.8.0.0/24") {
   ];
 }
 
-module.exports = { credenciaisRoteador, emStringRouterOS, linhasUsuarioRoteador };
+module.exports = { credenciaisRoteador, emStringRouterOS, linhasUsuarioRoteador, gerarSenhaRoteador };

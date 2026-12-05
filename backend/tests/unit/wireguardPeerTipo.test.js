@@ -12,7 +12,7 @@ fs.readFileSync = (p, ...a) => (/docker-compose\.yml$/.test(String(p)) ? 'WG_POR
 const AXIOS = path.relative(path.resolve(__dirname, '../..'), require.resolve('axios'));
 const CONF = '[Interface]\nPrivateKey = abc\nAddress = 10.8.0.9/24\n[Peer]\nPublicKey = srv\nEndpoint = 1.2.3.4:51820\n';
 
-function setup({ comTipo = true, tipoDoPeer } = {}) {
+function setup({ comTipo = true, tipoDoPeer, senhaDoPeer } = {}) {
   const wg = [];
   const axios = async ({ method, url, data }) => {
     if (method === 'POST' && url.endsWith('/api/wireguard/client')) { wg.push({ id: 'id' + (wg.length + 1), name: data.name }); return { data: {} }; }
@@ -22,7 +22,7 @@ function setup({ comTipo = true, tipoDoPeer } = {}) {
   };
   axios.post = async () => ({ headers: { 'set-cookie': ['c=1; Path=/'] } });
   const db = criarDb((sql) => {
-    if (/SELECT nome(, tipo)? FROM empresa_vpn_peers/.test(sql)) return [[{ nome: 'CLIENTE-02', tipo: tipoDoPeer }]];
+    if (/SELECT nome(, tipo)?(, senha_roteador)? FROM empresa_vpn_peers/.test(sql)) return [[{ nome: 'CLIENTE-02', tipo: tipoDoPeer, senha_roteador: senhaDoPeer }]];
     if (/SELECT id FROM empresa_vpn_peers WHERE wg_client_id/.test(sql)) return [[{ id: 1 }]];
   });
   const mod = carregar('src/controllers/wireguardController.js', {
@@ -115,4 +115,71 @@ test('peersLivres propaga o tipo (padrao mikrotik)', () => {
     { name: 'B', address: '10.8.0.5/24' },
   ], []);
   assert.deepEqual(r.map((p) => [p.nome, p.tipo]), [['A', 'omada'], ['B', 'mikrotik']]);
+});
+
+// ---- senha propria por roteador e isolamento entre peers (varredura 2026-12) ----
+function comEnv(vars, fn) {
+  const antes = {};
+  for (const k of Object.keys(vars)) { antes[k] = process.env[k]; if (vars[k] == null) delete process.env[k]; else process.env[k] = vars[k]; }
+  return Promise.resolve().then(fn).finally(() => { for (const k of Object.keys(antes)) { if (antes[k] == null) delete process.env[k]; else process.env[k] = antes[k]; } });
+}
+
+test('createClient MikroTik gera senha propria do roteador quando o script configura a conta', () => comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada' }, async () => {
+  const { mod, db } = setup();
+  const res = criarRes();
+  await mod.createClient(criarReq({ empresa_id: 7, body: { name: 'RB-01' } }), res);
+  assert.equal(res.statusCode, 200);
+  const ins = db.calls.find((c) => /INSERT INTO empresa_vpn_peers/.test(c.sql));
+  assert.match(ins.sql, /senha_roteador/);
+  const senha = ins.params[4];
+  assert.match(senha, /^[A-Za-z0-9_-]{20}$/);
+  assert.notEqual(senha, 'compartilhada');
+  assert.ok(!JSON.stringify(res.body).includes(senha), 'a senha nao volta na resposta da criacao');
+}));
+
+test('createClient: sem ROUTER_ADMIN_PASSWORD ou peer de outro tipo nao gera senha', async () => {
+  await comEnv({ ROUTER_ADMIN_PASSWORD: null }, async () => {
+    const { mod, db } = setup();
+    await mod.createClient(criarReq({ empresa_id: 7, body: { name: 'RB-01' } }), criarRes());
+    assert.ok(!/senha_roteador/.test(db.calls.find((c) => /INSERT INTO empresa_vpn_peers/.test(c.sql)).sql));
+  });
+  await comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada' }, async () => {
+    const { mod, db } = setup();
+    await mod.createClient(criarReq({ empresa_id: 7, body: { name: 'OM-01', tipo: 'omada' } }), criarRes());
+    assert.ok(!/senha_roteador/.test(db.calls.find((c) => /INSERT INTO empresa_vpn_peers/.test(c.sql)).sql));
+  });
+});
+
+test('script: usa a senha do proprio peer, nunca a compartilhada; peer antigo segue com a do .env', () => comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada', ROUTER_ADMIN_USER: null }, async () => {
+  let s = setup({ tipoDoPeer: 'mikrotik', senhaDoPeer: 'SenhaDoPeer123' });
+  let res = criarRes();
+  await s.mod.getClientConfig(criarReq({ empresa_id: 7, params: { id: 'id1' } }), res);
+  assert.ok(res.body.routerOsScript.includes('password="SenhaDoPeer123"'));
+  assert.ok(!res.body.routerOsScript.includes('compartilhada'));
+
+  s = setup({ tipoDoPeer: 'mikrotik' });
+  res = criarRes();
+  await s.mod.getClientConfig(criarReq({ empresa_id: 7, params: { id: 'id1' } }), res);
+  assert.ok(res.body.routerOsScript.includes('password="compartilhada"'));
+}));
+
+test('script: API e bloqueio valem so para o servidor da VPN (10.8.0.1), nao para a faixa toda', async () => {
+  const { mod } = setup({ tipoDoPeer: 'mikrotik' });
+  const res = criarRes();
+  await mod.getClientConfig(criarReq({ empresa_id: 7, params: { id: 'id1' } }), res);
+  const sc = res.body.routerOsScript;
+  assert.ok(sc.includes('/ip service set api disabled=no available-from=10.8.0.1/32'));
+  assert.ok(!/api disabled=no (available-from|address)=10\.8\.0\.0\/24/.test(sc));
+  assert.ok(sc.includes('chain=input action=drop in-interface=wg-hotspot src-address=!10.8.0.1'));
+  assert.ok(sc.includes('chain=forward action=drop in-interface=wg-hotspot src-address=!10.8.0.1'));
+  assert.ok(sc.indexOf('API do painel via VPN') < sc.indexOf('Bloqueia outros peers da VPN'));
+});
+
+test('peersLivres leva a senha propria do peer para o assistente (e nada quando nao ha)', () => {
+  const r = peersLivres([
+    { name: 'A', address: '10.8.0.2', tipo: 'mikrotik', usuario_roteador: 'painel', senha_roteador: 'S1' },
+    { name: 'B', address: '10.8.0.3', tipo: 'mikrotik' },
+  ], []);
+  assert.deepEqual([r[0].usuario, r[0].senha], ['painel', 'S1']);
+  assert.ok(!('senha' in r[1]));
 });

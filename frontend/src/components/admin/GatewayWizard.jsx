@@ -89,7 +89,9 @@ export default function GatewayWizard({ open, onClose, onSaved, portais, token, 
   const set = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
   const vendor = vendorDoTipo(form.tipo);
   const peersDoTipo = vpn.peers.filter((p) => (p.tipo || "mikrotik") === form.tipo);
-  const escolherPeer = (p) => { set("tipo", p.tipo || "mikrotik"); set("nome", p.nome); set("ip", p.ip); setErro(""); setStep(1); };
+  // Peer novo traz a senha PROPRIA do roteador (a mesma do script de instalacao dele): vale mais que a padrao.
+  const credDoPeer = (p) => { if (p.senha && (p.tipo || "mikrotik") === "mikrotik") { set("usuario", p.usuario || "admin"); set("senha", p.senha); } };
+  const escolherPeer = (p) => { set("tipo", p.tipo || "mikrotik"); set("nome", p.nome); set("ip", p.ip); credDoPeer(p); setErro(""); setStep(1); };
 
   const validarConexao = () => {
     if (!form.nome || !form.ip) return "Preencha nome e IP.";
@@ -232,7 +234,7 @@ export default function GatewayWizard({ open, onClose, onSaved, portais, token, 
                     <button
                       key={p.ip}
                       type="button"
-                      onClick={() => { set("nome", p.nome); set("ip", p.ip); }}
+                      onClick={() => { set("nome", p.nome); set("ip", p.ip); credDoPeer(p); }}
                       className={`flex items-center gap-2 text-xs px-3 py-1.5 rounded border cursor-pointer transition-colors ${form.ip === p.ip ? "border-blue-500 bg-blue-500/10 text-blue-300" : "border-gray-700 text-gray-300 hover:border-gray-500"}`}
                     >
                       <span className={`w-2 h-2 rounded-full ${p.online ? "bg-green-500" : "bg-red-500"}`} />

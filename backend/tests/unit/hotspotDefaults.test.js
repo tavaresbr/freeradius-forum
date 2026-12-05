@@ -734,3 +734,43 @@ test('assistente usa garantirDnsDoHotspot e nao grava mais 8.8.8.8 como DNS do D
   assert.ok(!src.includes('`=dns-server=8.8.8.8`'));
   assert.ok(!src.includes('"=dns-server=8.8.8.8"'));
 });
+
+// ---- firewall da VPN nos roteadores ja instalados (varredura 2026-12) ----
+function conexaoVpn({ ifaces, regras }) {
+  const conn = conexaoFalsa();
+  const orig = conn.write;
+  conn.write = async (c, a = []) => {
+    if (c === '/interface/print') { conn.chamadas.push({ caminho: c, args: a }); if (ifaces === 'falha') throw new Error('timeout'); return ifaces; }
+    if (c === '/ip/firewall/filter/print') { conn.chamadas.push({ caminho: c, args: a }); if (regras === 'falha') throw new Error('timeout'); return regras; }
+    return orig(c, a);
+  };
+  return conn;
+}
+const addsFirewall = (conn) => conn.chamadas.filter((c) => c.caminho === '/ip/firewall/filter/add').map((c) => c.args);
+
+test('aplicarPadroes: roteador na VPN ganha o bloqueio dos outros peers (input e forward)', async () => {
+  const conn = conexaoVpn({ ifaces: [{ name: 'ether1' }, { name: 'wg-hotspot' }], regras: [] });
+  const r = await aplicarPadroesHotspot(MK, () => conn);
+  assert.strictEqual(r.ok, true);
+  const adds = addsFirewall(conn);
+  assert.strictEqual(adds.length, 2);
+  assert.deepStrictEqual(adds[0], ['=chain=input', '=action=drop', '=in-interface=wg-hotspot', '=src-address=!10.8.0.1', '=comment=Bloqueia outros peers da VPN']);
+  assert.ok(adds[1].includes('=chain=forward'));
+});
+
+test('aplicarPadroes: bloqueio da VPN nao repete, nao age sem wg-hotspot e leitura que falha nao escreve', async () => {
+  let conn = conexaoVpn({ ifaces: [{ name: 'wg-hotspot' }], regras: [{ comment: 'Bloqueia outros peers da VPN' }, { comment: 'Bloqueia outros peers da VPN (forward)' }] });
+  await aplicarPadroesHotspot(MK, () => conn);
+  assert.strictEqual(addsFirewall(conn).length, 0);
+
+  conn = conexaoVpn({ ifaces: [{ name: 'ether1' }], regras: [] });
+  const semVpn = await aplicarPadroesHotspot(MK, () => conn);
+  assert.strictEqual(semVpn.ok, true);
+  assert.strictEqual(addsFirewall(conn).length, 0);
+
+  conn = conexaoVpn({ ifaces: [{ name: 'wg-hotspot' }], regras: 'falha' });
+  const falhou = await aplicarPadroesHotspot(MK, () => conn);
+  assert.strictEqual(falhou.ok, false);
+  assert.match(falhou.mensagem, /firewall VPN/);
+  assert.strictEqual(addsFirewall(conn).length, 0);
+});

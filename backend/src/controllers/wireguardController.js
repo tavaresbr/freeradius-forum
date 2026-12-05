@@ -8,7 +8,7 @@ const { temColuna } = require('../utils/schemaCache');
 const { TIPOS_GATEWAY } = require('../constants/tiposGateway');
 const { ssidDoPeer } = require('../utils/ssid');
 const { linhasWifi } = require('../utils/wifiScript');
-const { credenciaisRoteador, linhasUsuarioRoteador } = require('../utils/roteadorAdmin');
+const { credenciaisRoteador, linhasUsuarioRoteador, gerarSenhaRoteador } = require('../utils/roteadorAdmin');
 
 const WG_URL = `http://127.0.0.1:${process.env.WG_PANEL_PORT || '51821'}`;
 const WG_PASS = process.env.WG_PASS || '';
@@ -200,7 +200,14 @@ exports.createClient = async (req, res) => {
     if (!novo) {
       throw new Error("peer criado mas nao localizado no wg-easy");
     }
-    if (comTipo) {
+    // Senha propria do roteador (so MikroTik e so quando o script configura a conta: ROUTER_ADMIN_PASSWORD definida).
+    const comSenha = comTipo && tipo === "mikrotik" && !!credenciaisRoteador().senha && (await temColuna("empresa_vpn_peers", "senha_roteador"));
+    if (comSenha) {
+      await db.execute(
+        "INSERT INTO empresa_vpn_peers (empresa_id, wg_client_id, nome, tipo, senha_roteador) VALUES (?, ?, ?, ?, ?)",
+        [req.empresa_id, novo.id, nome, tipo, gerarSenhaRoteador()]
+      );
+    } else if (comTipo) {
       await db.execute(
         "INSERT INTO empresa_vpn_peers (empresa_id, wg_client_id, nome, tipo) VALUES (?, ?, ?, ?)",
         [req.empresa_id, novo.id, nome, tipo]
@@ -298,8 +305,9 @@ exports.getClientConfig = async (req, res) => {
     // O retorno inclui a chave privada e a preshared do peer: so a empresa dona
     // do peer pode le-las (mesma regra do deleteClient).
     const comTipo = await temColuna("empresa_vpn_peers", "tipo");
+    const comSenha = await temColuna("empresa_vpn_peers", "senha_roteador");
     const [[peer]] = await db.execute(
-      `SELECT nome${comTipo ? ", tipo" : ""} FROM empresa_vpn_peers WHERE wg_client_id = ? AND empresa_id = ?`,
+      `SELECT nome${comTipo ? ", tipo" : ""}${comSenha ? ", senha_roteador" : ""} FROM empresa_vpn_peers WHERE wg_client_id = ? AND empresa_id = ?`,
       [id, req.empresa_id]
     );
     if (!peer) {
@@ -337,7 +345,10 @@ exports.getClientConfig = async (req, res) => {
     // Nome da rede Wi-Fi = nome do peer (padrao "Hotspot-WiFi" se vazio)
     const SSID = ssidDoPeer(peer.nome);
     const VPN_SERVER = "10.8.0.1";
-    const { usuario: adminUsuario, senha: adminSenha } = credenciaisRoteador();
+    // Senha do roteador: a propria do peer; peers antigos (sem senha propria) seguem com a do .env.
+    const credPadrao = credenciaisRoteador();
+    const adminUsuario = credPadrao.usuario;
+    const adminSenha = credPadrao.senha ? (peer.senha_roteador || credPadrao.senha) : null;
 
     // Cria so se nao existir nenhum item com esse comment.
     const unicoPorComment = (menu, comment, cmdAdd) =>
@@ -379,10 +390,13 @@ exports.getClientConfig = async (req, res) => {
       regraVpn("API do painel via VPN", "tcp", "8728"),
       regraVpn("CoA RADIUS via VPN", "udp", "3799"),
       regraVpn("Winbox/SSH via VPN", "tcp", "8291,22"),
+      // Os outros enderecos da VPN sao roteadores de OUTRAS empresas: so o servidor fala com este roteador.
+      regraInput("Bloqueia outros peers da VPN", `action=drop in-interface=wg-hotspot src-address=!${VPN_SERVER}`),
+      unicoPorComment("/ip firewall filter", "Bloqueia outros peers da VPN (forward)", `/ip firewall filter add chain=forward action=drop in-interface=wg-hotspot src-address=!${VPN_SERVER}`),
       regraInput("Bloqueia entrada pela WAN", `action=drop in-interface=${WAN}`),
 
       `# --- Servicos: API so pela VPN; fecha os inseguros ---`,
-      `:do { /ip service set api disabled=no available-from=10.8.0.0/24 } on-error={ /ip service set api disabled=no address=10.8.0.0/24 }`,
+      `:do { /ip service set api disabled=no available-from=${VPN_SERVER}/32 } on-error={ /ip service set api disabled=no address=${VPN_SERVER}/32 }`,
       `/ip service set telnet disabled=yes`,
       `/ip service set ftp disabled=yes`,
       `/ip service set www disabled=yes`,
@@ -393,7 +407,7 @@ exports.getClientConfig = async (req, res) => {
       ...(adminSenha
         ? [
             `# --- Usuario e senha do roteador (mesmos do cadastro do equipamento no painel) ---`,
-            ...linhasUsuarioRoteador(adminUsuario, adminSenha),
+            ...linhasUsuarioRoteador(adminUsuario, adminSenha, `${VPN_SERVER}/32`),
             `# --- Falta so: o wizard de Hotspot no painel ---`,
           ]
         : [
