@@ -20,6 +20,26 @@ async function adminAtivoNaEmpresa(adminId, empresaId) {
   return ok;
 }
 
-const limparCacheSessaoAdmin = () => cache.clear();
+// "Versao" da senha: resumo curto do hash gravado. Vai dentro do token (campo pv); trocou a senha, o
+// resumo muda e os tokens emitidos antes deixam de valer (sem precisar de coluna nova).
+function versaoSenha(hash) {
+  return require("crypto").createHash("sha256").update(String(hash || "")).digest("hex").slice(0, 12);
+}
 
-module.exports = { adminAtivoNaEmpresa, limparCacheSessaoAdmin };
+// Estado atual do admin no banco ({ role, pv }), ou null se foi removido. Cache de 60 s, como o vinculo.
+const cacheEstado = new Map();
+async function estadoDoAdmin(adminId, { semCache = false } = {}) {
+  const chave = String(adminId);
+  const hit = cacheEstado.get(chave);
+  if (!semCache && hit && hit.ate > Date.now()) return hit.estado;
+  const db = require("../../db");
+  const [rows] = await db.execute("SELECT role, password FROM admins WHERE id = ? LIMIT 1", [adminId]);
+  const estado = rows.length ? { role: rows[0].role, pv: versaoSenha(rows[0].password) } : null;
+  cacheEstado.set(chave, { estado, ate: Date.now() + TTL_MS });
+  if (cacheEstado.size > 5000) for (const [k, v] of cacheEstado) if (v.ate < Date.now()) cacheEstado.delete(k);
+  return estado;
+}
+
+const limparCacheSessaoAdmin = () => { cache.clear(); cacheEstado.clear(); };
+
+module.exports = { adminAtivoNaEmpresa, limparCacheSessaoAdmin, estadoDoAdmin, versaoSenha };

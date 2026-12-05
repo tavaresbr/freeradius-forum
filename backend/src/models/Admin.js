@@ -84,6 +84,8 @@ const update = async (id, email, nome = null, empresaId = null) => {
 };
 
 const updatePassword = async (id, passwordHash, empresaId = null) => {
+  // Senha trocada: os tokens antigos deixam de valer ja (sem esperar o cache de 60 s do middleware auth).
+  try { require('../utils/sessaoAdmin').limparCacheSessaoAdmin(); } catch { /* cache opcional */ }
   if (empresaId == null) {
     const [result] = await db.execute("UPDATE admins SET password = ? WHERE id = ?", [passwordHash, id]);
     return result;
