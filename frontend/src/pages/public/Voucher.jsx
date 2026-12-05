@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { redirecionarHotspot } from "../../utils/hotspotRedirect";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 
+import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 export default function Voucher() {
   const [codigo, setCodigo] = useState("");
   const [mac, setMac] = useState("");
@@ -58,7 +59,7 @@ export default function Voucher() {
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
 
   return (
-    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? "bg-gradient-to-br from-indigo-800 via-purple-900 to-slate-950" : ""}`} style={bgStyle}>
+    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? "bg-gradient-to-br from-indigo-800 via-purple-900 to-slate-950" : ""}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           {cfg.logo_url && <img src={cfg.logo_url} alt="Logo" className="max-h-16 mx-auto mb-4" />}

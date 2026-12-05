@@ -1,4 +1,4 @@
-const { validarConfigVisual, corValida } = require('../utils/portalConfigVisual');
+const { validarConfigVisual, corValida, estiloSeguro } = require('../utils/portalConfigVisual');
 const { checarLimiteSeguro } = require('../utils/assinatura');
 const { urlHttpSegura, urlPortalSegura } = require('../utils/entradaSegura');
 const db = require("../../db");
@@ -392,6 +392,7 @@ exports.getPortalConfig = async (req, res) => {
     config.cor_fundo = portal.cor_fundo;
     config.logo_url = portal.logo_url;
     config.custom_css = portal.custom_css;
+    estiloSeguro(config);
 
     res.json(config);
   } catch (err) {

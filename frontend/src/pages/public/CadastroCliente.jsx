@@ -6,6 +6,7 @@ import { dataNascimentoValida } from "../../utils/dataUtils";
 import BuscaCpf from "../../components/public/BuscaCpf";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 
+import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 export default function CadastroCliente() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -124,7 +125,7 @@ export default function CadastroCliente() {
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
 
   return (
-    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-blue-800 via-indigo-900 to-blue-950' : ''}`} style={bgStyle}>
+    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-blue-800 via-indigo-900 to-blue-950' : ''}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       <div className="w-full max-w-md">
         <div className="text-center mb-8 animate-fade-in">
           {cfg.logo_url ? (

@@ -2,6 +2,7 @@ import { useSearchParams } from "react-router-dom";
 import React, { useEffect, useState } from "react";
 import { useNavigate, Navigate } from "react-router-dom";
 
+import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 export default function PlanosCliente() {
   const [searchParams] = useSearchParams();
   const mac = searchParams.get("mac");
@@ -61,7 +62,7 @@ export default function PlanosCliente() {
   }
 
   return (
-    <div className={`min-h-screen flex flex-col items-center px-4 py-10 ${!bgStyle ? 'bg-gradient-to-br from-gray-50 via-blue-50 to-gray-100' : ''}`} style={bgStyle}>
+    <div className={`min-h-screen flex flex-col items-center px-4 py-10 ${!bgStyle ? 'bg-gradient-to-br from-gray-50 via-blue-50 to-gray-100' : ''}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       {/* Header */}
       <div className="text-center mb-10 animate-fade-in">
         {cfg.logo_url ? (

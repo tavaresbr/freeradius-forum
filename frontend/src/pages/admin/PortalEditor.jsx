@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import { CAMPOS_PADRAO, normalizarCampos } from "../../utils/camposPortal";
+import { FONTES, RAIO_MIN, RAIO_MAX, raioDe, atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 
 const defaultConfigs = {
   lgpd: {
@@ -413,7 +414,8 @@ export default function PortalEditor() {
   const restaurarPadrao = () => {
     if (!window.confirm("Restaurar cores e textos padrão deste tipo de portal? (não salva até você clicar em Salvar)")) return;
     const d = defaultConfigs[portal.tipo] || defaultConfigs.lgpd;
-    setConfig({ ...config, ...d, logo_url: config.logo_url, campos: config.campos });
+    const { raio_borda, fonte, ...resto } = config;
+    setConfig({ ...resto, ...d, logo_url: config.logo_url, campos: config.campos });
   };
   const textoSalvo = () => {
     if (sujo) return { t: "● Alterações não salvas", c: "text-amber-400" };
@@ -498,6 +500,19 @@ export default function PortalEditor() {
                   </div>
                 </div>
                 <p className="text-[11px] text-gray-500 mt-1">PNG, JPG, WEBP, GIF ou SVG.</p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-2">Bordas e fonte</h3>
+                <label className="block text-xs text-gray-400 mb-1">Arredondamento: {raioDe(config) === null ? "padrão" : `${config.raio_borda}px`}</label>
+                <div className="flex items-center gap-2">
+                  <input type="range" min={RAIO_MIN} max={RAIO_MAX} step={1} value={raioDe(config) === null ? 16 : config.raio_borda} onChange={(e) => setConfig({ ...config, raio_borda: parseInt(e.target.value, 10) })} className="flex-1 cursor-pointer" />
+                  {raioDe(config) !== null && <button onClick={() => { const { raio_borda, ...resto } = config; setConfig(resto); }} className="text-xs text-gray-400 hover:text-white underline cursor-pointer">Padrão</button>}
+                </div>
+                <label className="block text-xs text-gray-400 mt-3 mb-1">Fonte</label>
+                <select value={config.fonte || "padrao"} onChange={(e) => { if (e.target.value === "padrao") { const { fonte, ...resto } = config; setConfig(resto); } else setConfig({ ...config, fonte: e.target.value }); }} className="w-full bg-[#0d1117] border border-gray-700 text-white rounded-lg px-3 py-2 text-sm">
+                  {Object.entries(FONTES).map(([k, f]) => <option key={k} value={k}>{f.label}</option>)}
+                </select>
+                <p className="text-[11px] text-gray-500 mt-1">Usa fontes do próprio aparelho do cliente (não precisa baixar nada).</p>
               </div>
               <button onClick={restaurarPadrao} className="text-xs text-gray-400 hover:text-white underline cursor-pointer">Restaurar padrão do tipo</button>
             </div>
@@ -815,7 +830,8 @@ export default function PortalEditor() {
         {/* Portal Preview - Mirrors the real portal layout */}
         <div
           className="min-h-[680px] flex items-center justify-center px-4 py-10 transition-all duration-300"
-          style={{ background: `linear-gradient(135deg, ${config.cor_fundo_1}, ${config.cor_fundo_2})` }}
+          {...atributosPortal(config)}
+          style={estiloPortal(config, { background: `linear-gradient(135deg, ${config.cor_fundo_1}, ${config.cor_fundo_2})` })}
         >
           <div className="w-full max-w-md">
             {/* Header */}

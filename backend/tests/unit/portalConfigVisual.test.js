@@ -21,3 +21,14 @@ test('corValida', () => {
   assert.strictEqual(corValida('#0f111a'), true);
   assert.strictEqual(corValida('0f111a'), false);
 });
+
+test('raio_borda: inteiro 0-32; fonte: so da lista', () => {
+  const { estiloSeguro, FONTES } = require('../../src/utils/portalConfigVisual');
+  assert.strictEqual(validarConfigVisual({ raio_borda: 0, fonte: 'serif' }).ok, true);
+  assert.strictEqual(validarConfigVisual({ raio_borda: 32 }).ok, true);
+  for (const r of [-1, 33, 1.5, '12', 'x']) assert.strictEqual(validarConfigVisual({ raio_borda: r }).ok, false, String(r));
+  for (const f of ['Comic Sans', 'url(x)', '"; }', 1]) assert.strictEqual(validarConfigVisual({ fonte: f }).ok, false, String(f));
+  assert.ok(FONTES.includes('padrao'));
+  const c = estiloSeguro({ raio_borda: 99, fonte: 'evil', titulo: 'ok' });
+  assert.deepStrictEqual(c, { titulo: 'ok' });
+});
