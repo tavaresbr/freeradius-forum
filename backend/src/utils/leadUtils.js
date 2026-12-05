@@ -333,6 +333,17 @@ async function dispositivoJaUsouAcesso(username, mac) {
  * @param {string} username
  * @returns {Promise<boolean>}
  */
+/** O acesso RADIUS deste username pertence a OUTRA empresa? (radius_users.username e' unico no sistema) */
+async function acessoDeOutraEmpresa(username, empresaId) {
+  try {
+    const [[row]] = await db.execute("SELECT empresa_id FROM radius_users WHERE username = ? LIMIT 1", [username]);
+    return !!row && row.empresa_id != null && Number(row.empresa_id) !== Number(empresaId);
+  } catch (err) {
+    console.warn("[acessoDeOutraEmpresa] indisponivel:", err.message);
+    return false;
+  }
+}
+
 async function acessoEhGratis(username) {
   try {
     const [[row]] = await db.execute(
@@ -370,8 +381,13 @@ async function podeReceberCredenciais({ cpf, username, mac, empresaId }) {
  * @param {{username: string, titularVerificado?: boolean, usernameEhMac?: boolean}} p
  * @returns {Promise<boolean>} true = deve recusar a re-liberacao
  */
-async function bloqueiaReliberacao({ username, titularVerificado = false, usernameEhMac = false }) {
-  if (titularVerificado || usernameEhMac || !username) return false;
+async function bloqueiaReliberacao({ username, titularVerificado = false, usernameEhMac = false, empresaId = null }) {
+  if (usernameEhMac || !username) return false;
+  // O usuario RADIUS e' global (radcheck nao tem empresa): o mesmo CPF em outra empresa e' o MESMO acesso.
+  // A data de nascimento conferida NESTA empresa nao prova nada sobre o acesso pago na OUTRA (quem cadastra
+  // o CPF de terceiro aqui com a propria data "se verifica" e sobrescreveria o acesso pago de la).
+  const deOutraEmpresa = empresaId ? await acessoDeOutraEmpresa(username, empresaId) : false;
+  if (titularVerificado && !deOutraEmpresa) return false;
   const saldo = await verificarSaldoRadius(username);
   if (!(saldo.existe && saldo.temSaldo)) return false;
   // Acesso gratis (plano LGPD/Lead) pode ser regravado: nao ha o que proteger e trancar o dono

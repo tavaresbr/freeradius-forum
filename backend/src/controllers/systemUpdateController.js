@@ -8,6 +8,7 @@ const path = require("path");
 const fs = require("fs");
 const axios = require("axios");
 const { criarBackupInterno } = require("./systemBackupController.internal");
+const { chavePublica, verificarPacote, urlServidorSegura } = require("../utils/assinaturaUpdate");
 
 const PROJECT_ROOT = "/var/www/hotspot";
 
@@ -85,6 +86,9 @@ async function verificarAtualizacoes(req, res) {
         .status(500)
         .json({ message: "UPDATE_SERVER_URL não configurado" });
     }
+    if (!urlServidorSegura(updateServerUrl)) {
+      return res.status(400).json({ message: "UPDATE_SERVER_URL precisa ser https:// (o pacote traz código que roda neste servidor)." });
+    }
 
     // Get last applied update id
     const [[lastRow]] = await db.query(
@@ -134,6 +138,9 @@ async function aplicarAtualizacao(req, res) {
         .status(500)
         .json({ message: "UPDATE_SERVER_URL não configurado" });
     }
+    if (!urlServidorSegura(updateServerUrl)) {
+      return res.status(400).json({ message: "UPDATE_SERVER_URL precisa ser https:// (o pacote traz código que roda neste servidor)." });
+    }
 
     await logApply(update_id, "inicio", "info", `Iniciando apply do update ${update_id}`);
 
@@ -155,9 +162,21 @@ async function aplicarAtualizacao(req, res) {
       { timeout: 60000 }
     );
 
-    const packageData = downloadResponse.data;
-    const files = packageData.files || [];
-    const migrations = packageData.migrations || [];
+    const packageData = downloadResponse.data || {};
+    const files = Array.isArray(packageData.files) ? packageData.files : [];
+    const migrations = Array.isArray(packageData.migrations) ? packageData.migrations : [];
+
+    // --- Assinatura do pacote: confere ANTES de gravar arquivo ou rodar SQL ---
+    const publica = chavePublica();
+    if (publica) {
+      if (!verificarPacote(update_id, files, migrations, packageData.assinatura, publica)) {
+        await logApply(update_id, "assinatura", "erro", "Pacote sem assinatura valida: nada foi aplicado");
+        throw new Error("Pacote de atualização sem assinatura válida. Nada foi aplicado.");
+      }
+      await logApply(update_id, "assinatura", "ok", "Assinatura do pacote conferida");
+    } else {
+      await logApply(update_id, "assinatura", "aviso", "Sem chave publica configurada: assinatura do pacote NAO conferida");
+    }
     await logApply(
       update_id,
       "download",
