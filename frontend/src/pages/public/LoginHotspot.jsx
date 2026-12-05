@@ -3,6 +3,7 @@ import { redirecionarHotspot } from "../../utils/hotspotRedirect";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 
 import { urlSegura } from "../../utils/urlSegura";
+import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 export default function LoginHotspot() {
   const [form, setForm] = useState({
     username: "",
@@ -81,7 +82,7 @@ export default function LoginHotspot() {
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
 
   return (
-    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-gray-800 via-gray-900 to-black' : ''}`} style={bgStyle}>
+    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-gray-800 via-gray-900 to-black' : ''}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       <div className="w-full max-w-md">
         {/* Header */}
         <div className="text-center mb-8 animate-fade-in">

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { validarCPF, mascaraCPF } from "../../utils/cpfUtils";
 
 import { urlSegura } from "../../utils/urlSegura";
+import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 export default function CadastroLeadPassivo() {
   const [form, setForm] = useState({
     nome: "",
@@ -107,7 +108,7 @@ export default function CadastroLeadPassivo() {
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
 
   return (
-    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-orange-800 via-red-900 to-amber-950' : ''}`} style={bgStyle}>
+    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-orange-800 via-red-900 to-amber-950' : ''}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       <div className="w-full max-w-md">
         {/* Header */}
         <div className="text-center mb-8 animate-fade-in">

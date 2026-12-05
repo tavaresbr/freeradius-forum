@@ -238,3 +238,10 @@ html { -webkit-text-size-adjust: 100%; }
 }
 /* so nao-formularios perdem o clique; campos continuam editaveis (borrados) */
 [data-privacidade="on"] .dado-sensivel:not(input):not(textarea):not(select) { pointer-events: none; }
+
+/* ===== Portal publico: raio da borda configuravel (Editor Visual) =====
+   So vale com data-portal-raio (definido por utils/estiloPortal); sem ele nada muda. */
+[data-portal-raio] .rounded-2xl { border-radius: var(--portal-raio); }
+[data-portal-raio] .rounded-xl { border-radius: calc(var(--portal-raio) * 0.75); }
+[data-portal-raio] .rounded-lg { border-radius: calc(var(--portal-raio) * 0.5); }
+[data-portal-raio] .rounded-md { border-radius: calc(var(--portal-raio) * 0.4); }

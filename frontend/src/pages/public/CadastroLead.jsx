@@ -4,6 +4,7 @@ import { redirecionarHotspot } from "../../utils/hotspotRedirect";
 import BuscaCpf from "../../components/public/BuscaCpf";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 
+import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 export default function CadastroLead() {
   const [form, setForm] = useState({
     nome: "",
@@ -115,7 +116,7 @@ export default function CadastroLead() {
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
 
   return (
-    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-emerald-800 via-teal-900 to-cyan-950' : ''}`} style={bgStyle}>
+    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-emerald-800 via-teal-900 to-cyan-950' : ''}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       <div className="w-full max-w-md">
         {/* Header */}
         <div className="text-center mb-8 animate-fade-in">

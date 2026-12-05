@@ -5,6 +5,7 @@ import BuscaCpf from "../../components/public/BuscaCpf";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 import { normalizarCampos, validarCampos } from "../../utils/camposPortal";
 
+import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 export default function CadastroLGPD() {
   const [form, setForm] = useState({
     cpf: "",
@@ -124,7 +125,7 @@ export default function CadastroLGPD() {
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
 
   return (
-    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-sky-800 via-blue-900 to-blue-950' : ''}`} style={bgStyle}>
+    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-sky-800 via-blue-900 to-blue-950' : ''}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       <div className="w-full max-w-md">
         {/* Header com ícone */}
         <div className="text-center mb-8 animate-fade-in">
