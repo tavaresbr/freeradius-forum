@@ -101,6 +101,9 @@ const corsAllowlist = (process.env.CORS_ORIGINS || '')
 const corsOptions = {
   origin(origin, cb) {
     if (!origin) return cb(null, true)
+    // Portal customizado roda em sandbox (origem opaca): o navegador manda Origin "null". Pode ler a API
+    // publica como qualquer curl; nao ha cookie de sessao e o token do painel fica fora do alcance dele.
+    if (origin === 'null') return cb(null, true)
     if (corsAllowlist.includes(origin)) return cb(null, true)
     return cb(null, false)
   },
@@ -635,7 +638,8 @@ app.get("/hotspot/redirect/:mikrotikId", async (req, res) => {
       // CSP basica pra HTML de portal (conteudo controlado pelo tenant): impede
       // enquadramento (clickjacking) e nosniff. Mantem inline pra nao quebrar os
       // portais existentes que dependem de <script>/<style> embutidos.
-      res.setHeader("Content-Security-Policy", "default-src 'self' https:; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https:; script-src 'self' 'unsafe-inline' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:");
+      // `sandbox`: o script do portal roda em origem opaca e nao le o token do painel (ver utils/cspPortal.js).
+      res.setHeader("Content-Security-Policy", require("./src/utils/cspPortal").cspPortalCustom());
       res.setHeader("X-Frame-Options", "DENY");
       res.setHeader("X-Content-Type-Options", "nosniff");
       return res.send(html);
