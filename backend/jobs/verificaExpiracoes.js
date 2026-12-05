@@ -19,12 +19,12 @@ async function verificarExpiracoes() {
       console.log(`Expirado: ${mac} - ${ip} (empresa: ${empresa_id})`);
 
       // Remove do MikroTik E limpa RADIUS (limparRadius=true)
-      await removerUsuarioPorMac(mac, true);
+      await removerUsuarioPorMac(mac, true, empresa_id || null);
 
       // Atualiza status do pagamento
       await db.query(
-        `UPDATE pagamentos SET status = 'expirado' WHERE mac = ? AND ip = ? AND status = 'approved'`,
-        [mac, ip]
+        `UPDATE pagamentos SET status = 'expirado' WHERE mac = ? AND ip <=> ? AND status = 'approved'${empresa_id ? " AND empresa_id = ?" : ""}`,
+        empresa_id ? [mac, ip, empresa_id] : [mac, ip]
       );
 
       console.log(`Status atualizado para expirado: ${mac}`);

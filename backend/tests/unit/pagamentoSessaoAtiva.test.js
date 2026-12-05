@@ -37,9 +37,9 @@ test('PIX aprovado + sessao em outro aparelho => requer_desconexao junto com as 
   try { await mod.verificarStatusPagamento(consulta(), res); } finally { un(); }
   assert.strictEqual(res.body.status, 'approved');
   assert.strictEqual(res.body.requer_desconexao, true);
-  assert.strictEqual(res.body.username, '52998224725');
+  assert.strictEqual(res.body.username, 'e5_52998224725');
   assert.strictEqual(res.body.password, 'senhaReal9');
-  assert.deepStrictEqual(chamadas, [{ username: '52998224725', mac: 'AA:BB:CC:DD:EE:FF', empresaId: 5, manterMesmoAparelho: true }]);
+  assert.deepStrictEqual(chamadas, [{ username: 'e5_52998224725', mac: 'AA:BB:CC:DD:EE:FF', empresaId: 5, manterMesmoAparelho: true }]);
 });
 
 test('PIX aprovado sem sessao aberta => resposta igual a de antes (sem requer_desconexao)', async () => {

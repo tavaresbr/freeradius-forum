@@ -1,4 +1,5 @@
 const db = require("../../db");
+const { resolverUsername, nomesPossiveis, RE_PREFIXO } = require("../utils/usernameRadius");
 const { RouterOSAPI } = require("node-routeros");
 require("../utils/routerosPatch"); // !empty do RouterOS 7 (ver utils/routerosPatch.js)
 const axios = require("axios");
@@ -79,7 +80,7 @@ async function liberarUsuario({ mac, ip, plano, empresa_id, cpf, telefone, clien
     // Username/senha: CPF (se tiver) ou MAC. Nao bloqueia por falta de CPF
     // (portais de Leads e Leads sem internet podem nao ter CPF).
     const cpfNumeros = cpf ? String(cpf).replace(/\D/g, "") : null;
-    const username = cpfNumeros || mac;
+    const usernameBase = cpfNumeros || mac;
     // Senha ALEATORIA (nao mais == username). A senha real gravada em radcheck e'
     // a devolvida ao chamador / WhatsApp. Definida no ramo CoA ou no fluxo normal.
     let senha = null;
@@ -96,6 +97,9 @@ async function liberarUsuario({ mac, ip, plano, empresa_id, cpf, telefone, clien
     const [planos] = await db.query(planoQuery, planoParams);
     const p = planos[0];
     if (!p) throw new Error(`Plano '${plano}' não encontrado${empresa_id ? ` para empresa ${empresa_id}` : ''}`);
+
+    // Username REAL do RADIUS: separado por empresa (e<id>_<cpf|mac>); antigo sem prefixo so se ja e' desta empresa
+    const username = await resolverUsername(empresa_id || p.empresa_id, usernameBase);
 
     const rateLimit = `${p.velocidade_up}M/${p.velocidade_down}M`;
     // Pagamento com acesso ainda ativo: o tempo restante nao se perde, soma ao do plano novo
@@ -173,7 +177,7 @@ async function liberarUsuario({ mac, ip, plano, empresa_id, cpf, telefone, clien
         await db.query(`
           INSERT INTO radius_users (empresa_id, username, plano_id, nas_id, liberado_em)
           VALUES (?, ?, ?, ?, NOW())
-          ON DUPLICATE KEY UPDATE plano_id = VALUES(plano_id), nas_id = VALUES(nas_id), empresa_id = VALUES(empresa_id), liberado_em = NOW()
+          ON DUPLICATE KEY UPDATE plano_id = VALUES(plano_id), nas_id = VALUES(nas_id), liberado_em = NOW()
         `, [empresaIdFinal, username, p.id, p.mikrotik_id]);
         await db.query("UPDATE radius_users SET liberado_em = NOW() WHERE username = ?", [username]);
 
@@ -261,7 +265,7 @@ async function liberarUsuario({ mac, ip, plano, empresa_id, cpf, telefone, clien
     await db.query(`
       INSERT INTO radius_users (empresa_id, username, plano_id, nas_id, liberado_em)
       VALUES (?, ?, ?, ?, NOW())
-      ON DUPLICATE KEY UPDATE plano_id = VALUES(plano_id), nas_id = VALUES(nas_id), empresa_id = VALUES(empresa_id), liberado_em = NOW()
+      ON DUPLICATE KEY UPDATE plano_id = VALUES(plano_id), nas_id = VALUES(nas_id), liberado_em = NOW()
     `, [empresaIdFinal, username, p.id, p.mikrotik_id]);
 
     // Monta URL de auto-login do hotspot
@@ -308,7 +312,7 @@ async function liberarUsuario({ mac, ip, plano, empresa_id, cpf, telefone, clien
 /**
  * Remove usuário do MikroTik E limpa RADIUS.
  */
-async function removerUsuarioPorMac(mac, limparRadius = true) {
+async function removerUsuarioPorMac(mac, limparRadius = true, empresaId = null) {
   if (!mac || typeof mac !== 'string') {
     console.error("MAC address invalido ou nao fornecido");
     return { success: false, message: "MAC address invalido" };
@@ -328,14 +332,15 @@ async function removerUsuarioPorMac(mac, limparRadius = true) {
       SELECT m.* FROM mikrotiks m
       JOIN pagamentos p ON p.mac = ?
       JOIN planos pl ON pl.id = p.plano_id AND pl.mikrotik_id = m.id
+      ${empresaId ? "WHERE m.empresa_id = ?" : ""}
       LIMIT 1
-    `, [mac]);
+    `, empresaId ? [mac, empresaId] : [mac]);
 
     if (!mikrotik) {
       console.error("Mikrotik nao encontrada para o MAC:", mac);
       // Mesmo sem MikroTik, limpa RADIUS se solicitado
       if (limparRadius) {
-        await limparUsuarioRadius(mac);
+        await limparUsuarioRadius(mac, empresaId);
         resultados.radius = { removed: true };
       }
       return { success: true, message: "RADIUS limpo (MikroTik nao encontrada)", results: resultados };
@@ -356,7 +361,7 @@ async function removerUsuarioPorMac(mac, limparRadius = true) {
       console.error("Falha na conexao com o MikroTik:", connectError.message);
       // MikroTik inacessivel, limpa RADIUS mesmo assim
       if (limparRadius) {
-        await limparUsuarioRadius(mac);
+        await limparUsuarioRadius(mac, empresaId);
         resultados.radius = { removed: true };
       }
       return {
@@ -388,7 +393,7 @@ async function removerUsuarioPorMac(mac, limparRadius = true) {
 
     // Limpar RADIUS (radcheck, radreply, radusergroup)
     if (limparRadius) {
-      await limparUsuarioRadius(mac);
+      await limparUsuarioRadius(mac, empresaId);
       resultados.radius = { removed: true };
     }
 
@@ -417,7 +422,7 @@ async function removerUsuarioPorMac(mac, limparRadius = true) {
  * Limpa um usuário de todas as tabelas RADIUS.
  * Busca username pelo MAC (CPF ou MAC direto).
  */
-async function limparUsuarioRadius(mac) {
+async function limparUsuarioRadius(mac, empresaId = null) {
   try {
     // Busca username: pode ser CPF ou MAC
     const [checks] = await db.query(
@@ -425,11 +430,18 @@ async function limparUsuarioRadius(mac) {
        JOIN radacct ra ON ra.username = rc.username
        WHERE ra.callingstationid = ?
        UNION
-       SELECT username FROM radcheck WHERE username = ?`,
-      [mac, mac]
+       SELECT username FROM radcheck WHERE username IN (?)`,
+      [mac, nomesPossiveis(empresaId, mac)]
     );
 
     for (const { username } of checks) {
+      // Multi-tenant: o mesmo aparelho pode ter acesso em OUTRA empresa; so limpa o desta.
+      if (empresaId) {
+        const pref = RE_PREFIXO.exec(String(username));
+        if (pref && Number(pref[1]) !== Number(empresaId)) continue; // nome com o prefixo de outra empresa
+        const [[dono]] = await db.query("SELECT empresa_id FROM radius_users WHERE username = ? LIMIT 1", [username]);
+        if (dono && dono.empresa_id != null && Number(dono.empresa_id) !== Number(empresaId)) continue;
+      }
       await db.query("DELETE FROM radcheck WHERE username = ?", [username]);
       await db.query("DELETE FROM radreply WHERE username = ?", [username]);
       await db.query("DELETE FROM radusergroup WHERE username = ?", [username]);
@@ -440,4 +452,4 @@ async function limparUsuarioRadius(mac) {
   }
 }
 
-module.exports = { obterInformacoes, liberarUsuario, removerUsuarioPorMac };
+module.exports = { obterInformacoes, liberarUsuario, removerUsuarioPorMac, limparUsuarioRadius };

@@ -1,5 +1,6 @@
 // Atendimento WhatsApp: relatorios de desempenho e sugestao de resposta por IA. Tudo escopado por empresa_id.
 const db = require("../../db");
+const { resolverUsername } = require("../utils/usernameRadius");
 const auto = require("../services/whatsappAutomacao");
 const ia = require("../services/sugestaoIA");
 const { temColuna } = require("../utils/schemaCache");
@@ -130,9 +131,10 @@ async function montarContexto(empresaId, conversa) {
       const [[l]] = await db.query("SELECT cpf FROM leads WHERE id = ? AND empresa_id = ?", [conversa.lead_id, empresaId]);
       const cpf = String(l?.cpf || "").replace(/\D/g, "");
       if (cpf) {
-        const [[ru]] = await db.query("SELECT p.nome FROM radius_users ru LEFT JOIN planos p ON p.id = ru.plano_id WHERE ru.empresa_id = ? AND ru.username = ? LIMIT 1", [empresaId, cpf]);
+        const usernameCpf = await resolverUsername(empresaId, cpf); // acesso DESTA empresa
+        const [[ru]] = await db.query("SELECT p.nome FROM radius_users ru LEFT JOIN planos p ON p.id = ru.plano_id WHERE ru.empresa_id = ? AND ru.username = ? LIMIT 1", [empresaId, usernameCpf]);
         plano = ru?.nome || null;
-        const sd = await verificarSaldoRadius(cpf);
+        const sd = await verificarSaldoRadius(usernameCpf);
         if (sd.existe) restanteMin = Math.ceil((sd.tempoRestante || 0) / 60);
       }
     } catch { /* contexto extra e' opcional */ }

@@ -159,7 +159,7 @@ test('painel do cliente: devolve saldo de tempo (CPF so do banco) e link de plan
     db,
     extras: {
       'src/controllers/whatsappController.js': { getEvolutionConfig: async () => ({}), formatarNumeroComNonoDigito: (n) => n },
-      'src/utils/leadUtils.js': { verificarSaldoRadius: async (u) => (u === '12345678909' ? { existe: true, temSaldo: true, tempoRestante: 1800 } : { existe: false }) },
+      'src/utils/leadUtils.js': { verificarSaldoRadius: async (u) => (/^e\d+_12345678909$/.test(u) ? { existe: true, temSaldo: true, tempoRestante: 1800 } : { existe: false }) },
       'src/utils/dominioPortal.js': { portalHostDaEmpresa: async () => 'portal.exemplo.com' },
     },
   });

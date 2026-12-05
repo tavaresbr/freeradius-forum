@@ -4,6 +4,7 @@
 // (username = CPF; nunca por MAC). 1 aviso por ciclo de liberacao (UNIQUE empresa+username+liberado_em).
 const naoPerturbe = require("../utils/naoPerturbe");
 const db = require("../../db");
+const { baseDe } = require("../utils/usernameRadius");
 const { erroEvolution } = require("../utils/erroEvolution");
 const { temRecurso } = require("../utils/assinatura");
 const { numeroPadrao } = require("../utils/numeroEnvio");
@@ -69,11 +70,12 @@ async function processarEmpresa({ empresaId, aviso }, dormirFn) {
   let enviados = 0;
   for (const s of sessoes) {
     if (enviados >= MAX_POR_RODADA) break;
-    if (!/^\d{11}$/.test(String(s.username))) continue; // so CPF: MAC/voucher/pix nao tem telefone confiavel
+    const cpfSessao = baseDe(s.username, empresaId); // tira o prefixo da empresa (e<id>_<cpf>)
+    if (!/^\d{11}$/.test(cpfSessao)) continue; // so CPF: MAC/voucher/pix nao tem telefone confiavel
     const [[lead]] = await db.query(
       `SELECT id, nome, telefone, whatsapp_optout FROM leads
         WHERE empresa_id = ? AND REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ? ORDER BY id LIMIT 1`,
-      [empresaId, s.username]
+      [empresaId, cpfSessao]
     );
     if (!lead || Number(lead.whatsapp_optout) === 1) continue;
     const telefone = normalizarTelefone(lead.telefone);

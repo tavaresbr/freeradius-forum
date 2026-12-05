@@ -54,7 +54,7 @@ const montar = ({ cfg, conv = {}, colunas = true, recurso = true, humano = 0, op
     extras: {
       'src/utils/assinatura.js': { temRecurso: async () => recurso },
       'src/utils/telefoneBusca.js': { exprTelefoneFim10: async () => 'RIGHT(telefone, 10)' },
-      'src/utils/leadUtils.js': { verificarSaldoRadius: async (u) => (u === '12345678909' ? saldo : { existe: false }) },
+      'src/utils/leadUtils.js': { verificarSaldoRadius: async (u) => (/^e\d+_12345678909$/.test(u) ? saldo : { existe: false }) },
       'src/utils/linkPlanos.js': { linkPlanosDoCliente: async () => link },
       'src/services/whatsappAtendimento.js': { enviarTexto: async (...a) => { enviados.push(a); } },
     },

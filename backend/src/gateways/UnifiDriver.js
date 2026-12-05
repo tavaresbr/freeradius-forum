@@ -83,11 +83,11 @@ class UnifiDriver extends GatewayDriver {
    */
   async authorize(params = {}) {
     // 1) Bookkeeping RADIUS local (username<->CPF, saldo, liberado_em, WhatsApp).
-    await liberarUsuario(params);
+    const cred = await liberarUsuario(params);
 
     // 2) Resolve username (CPF ou MAC), banda do plano e saldo restante.
     const cpfNumeros = params.cpf ? String(params.cpf).replace(/\D/g, "") : null;
-    const username = cpfNumeros || params.mac;
+    const username = cred?.username || cpfNumeros || params.mac; // username real (separado por empresa)
     const { upKbps, downKbps } = await this._bandaKbps(params.plano, params.empresa_id);
     const minutes = await this._saldoMinutos(username);
 

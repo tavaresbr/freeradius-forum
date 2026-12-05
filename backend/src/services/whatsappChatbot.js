@@ -4,6 +4,7 @@
 // ja respondeu nas ultimas 12 h, nem conversa entregue a um humano (12 h). Nunca expoe CPF.
 const crypto = require("crypto");
 const db = require("../../db");
+const { resolverUsername } = require("../utils/usernameRadius");
 const naoPerturbe = require("../utils/naoPerturbe");
 const { temRecurso } = require("../utils/assinatura");
 const { temColuna } = require("../utils/schemaCache");
@@ -52,7 +53,7 @@ async function respostaSaldo(empresaId, conv) {
   const lead = await leadDaConversa(empresaId, conv);
   const cpf = String(lead?.cpf || "").replace(/\D/g, "");
   if (!cpf) return "Não encontrei um cadastro ligado a este número. Digite 3 para falar com um atendente.";
-  const sd = await verificarSaldoRadius(cpf);
+  const sd = await verificarSaldoRadius(await resolverUsername(empresaId, cpf));
   if (!sd.existe) return "Não encontrei um acesso ativo para o seu cadastro.";
   if (!sd.temSaldo) return "Seu tempo de internet acabou. Digite 2 para ver os planos.";
   const min = Math.max(1, Math.ceil((sd.tempoRestante || 0) / 60));
@@ -64,7 +65,7 @@ async function respostaPlanos(empresaId, conv) {
   const cpf = String(lead?.cpf || "").replace(/\D/g, "");
   let nasId = null;
   if (cpf) {
-    const [[ru]] = await db.query("SELECT nas_id FROM radius_users WHERE empresa_id = ? AND username = ? LIMIT 1", [empresaId, cpf]);
+    const [[ru]] = await db.query("SELECT nas_id FROM radius_users WHERE empresa_id = ? AND username = ? LIMIT 1", [empresaId, await resolverUsername(empresaId, cpf)]);
     nasId = ru?.nas_id || null;
   }
   const link = await linkPlanosDoCliente(empresaId, { clienteId: lead?.id, nasId });

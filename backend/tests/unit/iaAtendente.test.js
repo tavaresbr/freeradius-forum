@@ -62,7 +62,7 @@ function montar({ ia = {}, auto: automacao = {}, conv = {}, respostas = [], recu
       'src/utils/assinatura.js': { temRecurso: async () => recurso, obterStatus: async () => ({ ia_respostas_mes: 100 }) },
       'src/utils/naoPerturbe.js': { estaBloqueado: async () => optout },
       'src/utils/telefoneBusca.js': { exprTelefoneFim10: async () => 'x' },
-      'src/utils/leadUtils.js': { verificarSaldoRadius: async (u) => (u === '12345678909' ? { existe: true, temSaldo: true, tempoRestante: 1500 } : { existe: false }) },
+      'src/utils/leadUtils.js': { verificarSaldoRadius: async (u) => (/^e\d+_12345678909$/.test(u) ? { existe: true, temSaldo: true, tempoRestante: 1500 } : { existe: false }) },
       'src/utils/linkPlanos.js': { linkPlanosDoCliente: async () => 'https://portal.exemplo.com/planos-cliente?x=1' },
       'src/services/iaUso.js': { reservar: async () => { uso.reservar += 1; return reserva; }, devolver: async () => { uso.devolver += 1; }, registrarTokens: async (...a) => uso.tokens.push(a) },
       'src/services/whatsappAtendimento.js': { enviarTexto: async (...a) => { enviados.push(a); } },

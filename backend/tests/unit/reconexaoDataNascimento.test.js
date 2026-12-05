@@ -136,7 +136,7 @@ test('lgpdLogin: data correta + saldo => devolve credenciais do titular', async 
   try { await ctrl.lgpdLogin(criarReq({ body: corpoLgpd({ data_nascimento: '01/02/1990' }), ip: '7.7.7.7' }), res); } finally { un(); }
   assert.strictEqual(res.statusCode, 200);
   assert.strictEqual(res.body.existente, true);
-  assert.strictEqual(res.body.username, '52998224725');
+  assert.strictEqual(res.body.username, 'e5_52998224725');
   assert.strictEqual(res.body.password, 'senhaReal9');
 });
 
@@ -239,8 +239,8 @@ test('cadastroCliente: auto-login com sessao aberta em outro aparelho => requer_
   try { await ctrl.cadastroCliente(criarReq({ body: corpoCliente({ data_nascimento: '01/02/1990' }), ip: '7.7.7.7' }), res); } finally { un(); }
   assert.strictEqual(res.body.planoAtivo, true);
   assert.strictEqual(res.body.requer_desconexao, true);
-  assert.strictEqual(res.body.username, '52998224725');
-  assert.deepStrictEqual(chamado, { username: '52998224725', mac: 'AA:BB:CC:DD:EE:01', empresaId: 5, autorizado: true }, 'titular verificado (data conferida)');
+  assert.strictEqual(res.body.username, 'e5_52998224725');
+  assert.deepStrictEqual(chamado, { username: 'e5_52998224725', mac: 'AA:BB:CC:DD:EE:01', empresaId: 5, autorizado: true }, 'titular verificado (data conferida)');
 });
 
 test('cadastroCliente: legado sem data, SEM acesso ativo => segue para planos sem credenciais nem PII do titular', async () => {

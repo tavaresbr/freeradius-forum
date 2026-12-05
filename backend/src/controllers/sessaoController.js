@@ -1,4 +1,5 @@
 const db = require("../../db");
+const { acharAcessoPorLogin, baseDe, resolverUsername } = require("../utils/usernameRadius");
 const { validarCPF } = require("../utils/cpf");
 const { normalizarDataNascimento } = require("../utils/dataNascimento");
 const { conferirDataNascimento, verificarLeadExistente, usernamePertenceAoLead, podeReceberCredenciais, acessoEhGratis, dispositivoJaUsouAcesso } = require("../utils/leadUtils");
@@ -63,13 +64,11 @@ async function desconectarPorSenha(req, res) {
   if (loginTentativas.bloqueado(ctxTent)) return res.status(429).json({ message: "Muitas tentativas. Tente novamente mais tarde." });
   const negar = () => { loginTentativas.registrarFalha(ctxTent); return res.status(401).json({ message: MSG_CREDENCIAIS }); };
 
-  let user = null;
-  let username = usernameTrim;
-  for (const cand of candidatos) {
-    const [[row]] = await db.execute("SELECT value FROM radcheck WHERE username = ? AND attribute = 'Cleartext-Password'", [cand]);
-    if (row) { user = row; username = cand; break; }
-  }
-  if (!user) return negar();
+  // Multi-tenant: procura o acesso dentro da empresa do equipamento (como o login do portal)
+  const achado = await acharAcessoPorLogin(empresaId, candidatos);
+  if (!achado) return negar();
+  const user = { value: achado.senha };
+  const username = achado.username;
   if (!(user.value === passwordTrim || (passDigits.length === 11 && user.value === passDigits))) return negar();
   if (ehSenhaLegada(username, user.value) && !(await dispositivoJaUsouAcesso(username, mac))) return negar();
 
@@ -84,9 +83,11 @@ async function desconectarPorSenha(req, res) {
 exports.desconectarAnterior = async (req, res) => {
   try {
     if (req.body && typeof req.body.password === "string") return await desconectarPorSenha(req, res);
-    const { cpf, data_nascimento, username, mac, mikrotik_id } = req.body || {};
+    const { cpf: cpfInformado, data_nascimento, username: usernameInformado, mac, mikrotik_id } = req.body || {};
+    // Tolerancia: portal antigo em cache manda o username (e<id>_<cpf>) no lugar do CPF
+    const cpf = typeof cpfInformado === "string" ? baseDe(cpfInformado) : cpfInformado;
     const dataIso = normalizarDataNascimento(data_nascimento);
-    if (typeof cpf !== "string" || !validarCPF(cpf) || !dataIso || typeof username !== "string" || !username) {
+    if (typeof cpf !== "string" || !validarCPF(cpf) || !dataIso || typeof usernameInformado !== "string" || !usernameInformado) {
       return res.status(400).json({ message: "Informe CPF, data de nascimento e usuário válidos" });
     }
 
@@ -106,10 +107,14 @@ exports.desconectarAnterior = async (req, res) => {
     }
 
     // O username precisa ser o do titular: o proprio CPF ou o telefone/e-mail/MAC do lead dele
+    // O portal manda o username REAL (e<empresa>_<base>, ou o antigo sem prefixo): confere a base
+    // contra o titular e recalcula o nome real desta empresa (nunca age no acesso de outra).
+    const usernameBase = baseDe(usernameInformado, empresaId);
     const lead = await verificarLeadExistente(cpfLimpo, empresaId);
-    if (username !== cpfLimpo && !(lead && usernamePertenceAoLead(lead, username))) {
+    if (usernameBase !== cpfLimpo && !(lead && usernamePertenceAoLead(lead, usernameBase))) {
       return res.status(403).json({ message: "Usuário não pertence a este cadastro." });
     }
+    const username = await resolverUsername(empresaId, usernameBase);
 
     // Em CPF sem pagamento a data nao prova nada (quem reivindica a grava e volta com ela): derrubar
     // um acesso que nao e' o plano gratis dos portais exige que o aparelho ja o tenha usado.

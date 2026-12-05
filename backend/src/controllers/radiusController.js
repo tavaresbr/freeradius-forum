@@ -1,5 +1,6 @@
 // backend/src/controllers/radiusController.js
 const db = require('../../db');
+const { temPrefixo } = require('../utils/usernameRadius');
 
 // Cria um novo usuário no FreeRADIUS com isolamento por empresa
 async function criarUsuarioRadius(req, res) {
@@ -16,7 +17,16 @@ async function criarUsuarioRadius(req, res) {
       [username]
     );
     if (existente && existente.empresa_id !== req.empresa_id) {
-      return res.status(400).json({ error: 'Username já em uso por outra empresa' });
+      return res.status(400).json({ error: 'Username já em uso' });
+    }
+    // `e<numero>_...` e' o formato reservado aos acessos criados pelos portais (separados por empresa)
+    if (typeof username !== 'string' || temPrefixo(username)) {
+      return res.status(400).json({ error: 'Username inválido: não pode começar com "e<número>_"' });
+    }
+    // Credencial sem dono registrado (antiga/de outra origem): nao sobrescreve
+    if (!existente) {
+      const [[orfao]] = await db.query('SELECT 1 FROM radcheck WHERE username = ? LIMIT 1', [username]);
+      if (orfao) return res.status(400).json({ error: 'Username já em uso' });
     }
 
     // Limpa entradas antigas do mesmo username

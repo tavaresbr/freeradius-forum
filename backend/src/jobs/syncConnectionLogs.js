@@ -141,8 +141,8 @@ async function syncConnectionLogs() {
         continue;
       }
 
-      // CPF: o username JA e o CPF quando tem 11 digitos; senao fallback no lead.
-      const usernameDigits = String(row.username || '').replace(/\D/g, '');
+      // CPF: o username JA e o CPF quando tem 11 digitos (tirando o prefixo e<empresa>_); senao fallback no lead.
+      const usernameDigits = String(row.username || '').replace(/^e\d+_/, '').replace(/\D/g, '');
       const cpf = /^\d{11}$/.test(usernameDigits) ? usernameDigits : (row.lead_cpf || null);
 
       // AP de origem: Omada/UniFi mandam "MAC-DO-AP:SSID" no calledstationid;
