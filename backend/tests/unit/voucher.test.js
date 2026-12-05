@@ -93,7 +93,7 @@ test('resgate: voucher disponivel libera RADIUS com liberado_em no INSERT e todo
   const { c, db } = ctrlResgate({ voucher: { id: 1, status: 'disponivel', expirado: 0, plano_id: 2 } });
   const res = await resgatar(c, {});
   assert.strictEqual(res.statusCode, 200);
-  assert.strictEqual(res.body.username, 'voucher_abcd2345');
+  assert.strictEqual(res.body.username, 'e7_voucher_abcd2345');
   assert.ok(res.body.password);
   assert.strictEqual(res.body.gateway, 'hs.local');
   const sqls = db.calls.map((x) => x.sql).join('\n');

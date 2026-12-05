@@ -1,4 +1,5 @@
 const db = require("../../db");
+const { resolverUsername } = require("../utils/usernameRadius");
 const { gerarSenhaRadius } = require("../utils/radiusPassword");
 const { equipamentoDoCliente, verificarLeadExistente, buscarCadastroPorCpf, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, podeReceberCredenciais, bloqueiaReliberacao, MSG_ACESSO_ATIVO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, resolverCamposPortal } = require("../utils/leadUtils");
 const { validarCampos } = require("../utils/camposPortal");
@@ -41,7 +42,8 @@ exports.lgpdLogin = async (req, res) => {
     const aceiteInt = aceite ? 1 : 0;
     // Limpar caracteres especiais do CPF para usar como username RADIUS
     const cpfLimpo = cpf ? cpf.replace(/\D/g, '') : null;
-    const username = cpfLimpo || mac;
+    // Username REAL do RADIUS: separado por empresa (e<id>_<cpf|mac>); antigo sem prefixo so se ja e' desta empresa
+    const username = await resolverUsername(empresaId, cpfLimpo || mac);
     const senha = gerarSenhaRadius(); // aleatoria; devolvida ao frontend/WhatsApp
 
     // Busca plano LGPD da empresa ANTES de inserir registros

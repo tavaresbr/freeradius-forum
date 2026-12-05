@@ -1,4 +1,5 @@
 const db = require("../../db");
+const { comPrefixo } = require("../utils/usernameRadius");
 const { gerarSenhaRadius } = require("../utils/radiusPassword");
 const { verificarSaldoRadius } = require("../utils/leadUtils");
 const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
@@ -307,7 +308,8 @@ exports.resgatar = async (req, res) => {
     );
     if (!plano) return res.status(400).json({ error: "O plano deste voucher não está mais disponível. Fale com o estabelecimento." });
 
-    const username = `voucher_${codigo.toLowerCase()}`;
+    // O codigo so e' unico DENTRO da empresa: o username leva o prefixo dela (e<id>_voucher_<codigo>)
+    const username = comPrefixo(empresaId, `voucher_${codigo.toLowerCase()}`);
     // Reivindicacao atomica: so um resgate vence a corrida.
     const [claim] = await db.execute(
       "UPDATE vouchers SET status = 'usado', usado_em = NOW(), usado_mac = ?, usado_ip = ?, username = ? WHERE id = ? AND status = 'disponivel'",
@@ -339,7 +341,7 @@ exports.resgatar = async (req, res) => {
     await db.query(
       `INSERT INTO radius_users (empresa_id, username, plano_id, nas_id, liberado_em)
        VALUES (?, ?, ?, ?, NOW())
-       ON DUPLICATE KEY UPDATE plano_id = VALUES(plano_id), nas_id = VALUES(nas_id), empresa_id = VALUES(empresa_id), liberado_em = NOW()`,
+       ON DUPLICATE KEY UPDATE plano_id = VALUES(plano_id), nas_id = VALUES(nas_id), liberado_em = NOW()`,
       [empresaId, username, plano.id, mtk.id]
     );
 

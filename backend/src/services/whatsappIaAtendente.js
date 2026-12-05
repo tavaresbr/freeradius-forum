@@ -6,6 +6,7 @@
 // As ferramentas nao recebem empresa/CPF/telefone do modelo: tudo vem da conversa, no servidor. Sem ferramenta financeira.
 const crypto = require("crypto");
 const db = require("../../db");
+const { resolverUsername } = require("../utils/usernameRadius");
 const naoPerturbe = require("../utils/naoPerturbe");
 const { temRecurso, obterStatus } = require("../utils/assinatura");
 const { temColuna } = require("../utils/schemaCache");
@@ -37,7 +38,7 @@ async function ferramentaSaldo(ctx) {
   if (ctx.simulado) return { situacao: "ativo", minutos_restantes: 45, observacao: "dados de exemplo (teste)" };
   const cpf = soDigitos((await leadDaConversa(ctx.empresaId, ctx.conv))?.cpf);
   if (!cpf) return { situacao: "sem_cadastro" };
-  const sd = await verificarSaldoRadius(cpf);
+  const sd = await verificarSaldoRadius(await resolverUsername(ctx.empresaId, cpf));
   if (!sd.existe) return { situacao: "sem_acesso" };
   if (!sd.temSaldo) return { situacao: "tempo_esgotado" };
   return { situacao: "ativo", minutos_restantes: Math.max(1, Math.ceil((sd.tempoRestante || 0) / 60)) };
@@ -64,7 +65,7 @@ async function ferramentaLinkPlanos(ctx) {
   const cpf = soDigitos(lead?.cpf);
   let nasId = null;
   if (cpf) {
-    const [[ru]] = await db.query("SELECT nas_id FROM radius_users WHERE empresa_id = ? AND username = ? LIMIT 1", [ctx.empresaId, cpf]);
+    const [[ru]] = await db.query("SELECT nas_id FROM radius_users WHERE empresa_id = ? AND username = ? LIMIT 1", [ctx.empresaId, await resolverUsername(ctx.empresaId, cpf)]);
     nasId = ru?.nas_id || null;
   }
   const link = await linkPlanosDoCliente(ctx.empresaId, { clienteId: lead?.id, nasId });

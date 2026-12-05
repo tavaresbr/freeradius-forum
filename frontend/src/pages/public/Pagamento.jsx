@@ -3,6 +3,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { redirecionarHotspot, limparCpf } from "../../utils/hotspotRedirect";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 
+// O usuario do RADIUS e' separado por empresa (e<id>_<cpf>); o CPF e' a parte depois do prefixo.
+const cpfDoUsername = (u) => String(u || "").replace(/^e\d+_/, "");
+
 // Retomada do PIX (sem gerar outro pagamento) quando o acesso gratis manda o cliente ao login do hotspot e
 // ele volta para esta mesma pagina. Fica so na aba (sessionStorage); tudo em try/catch.
 const chavePix = (planoId, clienteId) => `hs_pix_${planoId}_${clienteId || "-"}`;
@@ -476,7 +479,7 @@ export default function Pagamento() {
           ) : (
             <SessaoAtivaAviso
               dados={sessaoAtiva}
-              cpf={sessaoAtiva.username}
+              cpf={cpfDoUsername(sessaoAtiva.username)}
               dataNascimento={dataNasc}
               mac={mac}
               mikrotikId={mikrotikId}
@@ -509,7 +512,7 @@ export default function Pagamento() {
         <div className="w-full max-w-md mb-4">
           <SessaoAtivaAviso
             dados={sessaoTrial}
-            cpf={sessaoTrial.username}
+            cpf={cpfDoUsername(sessaoTrial.username)}
             dataNascimento={(() => { try { return sessionStorage.getItem(`hs_dn_${clienteId}`) || ""; } catch { return ""; } })()}
             mac={mac}
             mikrotikId={mikrotikId}

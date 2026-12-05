@@ -2,6 +2,7 @@
 // Toda query filtra por empresa_id; ids vindos do corpo sao conferidos contra a empresa antes de qualquer gravacao.
 const crypto = require("crypto");
 const db = require("../../db");
+const { resolverUsername } = require("../utils/usernameRadius");
 const svc = require("../services/whatsappAtendimento");
 const { normalizarTelefone } = require("../services/whatsappNotify");
 const wpp = require("./whatsappController");
@@ -266,14 +267,15 @@ exports.clienteDaConversa = async (req, res) => {
       const cpfLimpo = String(lead.cpf || "").replace(/\D/g, "");
       try {
         if (cpfLimpo) {
+          const usernameCpf = await resolverUsername(req.empresa_id, cpfLimpo); // acesso DESTA empresa
           const [[ru]] = await db.query(
             `SELECT p.nome, p.duracao_minutos, ru.nas_id FROM radius_users ru LEFT JOIN planos p ON p.id = ru.plano_id
               WHERE ru.empresa_id = ? AND ru.username = ? LIMIT 1`,
-            [req.empresa_id, cpfLimpo]
+            [req.empresa_id, usernameCpf]
           );
           if (ru?.nome) resp.plano = { nome: ru.nome, duracao_minutos: ru.duracao_minutos };
           if (ru) {
-            const sd = await verificarSaldoRadius(cpfLimpo);
+            const sd = await verificarSaldoRadius(usernameCpf);
             if (sd.existe) resp.saldo = { ativo: !!sd.temSaldo, restante_segundos: sd.tempoRestante || 0 };
           }
           resp.link_planos = await linkPlanosDoCliente(req.empresa_id, { clienteId: lead.id, nasId: ru?.nas_id });

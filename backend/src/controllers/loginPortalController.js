@@ -1,4 +1,5 @@
 const db = require("../../db");
+const { acharAcessoPorLogin } = require("../utils/usernameRadius");
 const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
 const loginTentativas = require("../utils/loginTentativas");
 const { ehSenhaLegada } = require("../utils/radiusPassword");
@@ -35,17 +36,13 @@ exports.login = async (req, res) => {
 
   try {
     // Busca a senha do usuário na tabela radcheck (aceita CPF formatado ou limpo)
-    let user = null;
-    let username = usernameTrim;
-    for (const cand of candidatos) {
-      const [[row]] = await db.execute(
-        "SELECT value FROM radcheck WHERE username = ? AND attribute = 'Cleartext-Password'",
-        [cand]
-      );
-      if (row) { user = row; username = cand; break; }
-    }
-
-    if (!user) return negar();
+    // Multi-tenant: o acesso e' procurado DENTRO da empresa do equipamento (e<id>_<usuario>, ou o
+    // nome antigo sem prefixo se pertence a esta empresa). O cliente continua digitando so o CPF.
+    const [[mkDono]] = await db.query("SELECT empresa_id FROM mikrotiks WHERE id = ?", [mikrotik_id]);
+    const achado = await acharAcessoPorLogin(mkDono?.empresa_id || null, candidatos);
+    if (!achado) return negar();
+    const user = { value: achado.senha };
+    const username = achado.username;
 
     const senhaConfere =
       user.value === passwordTrim ||

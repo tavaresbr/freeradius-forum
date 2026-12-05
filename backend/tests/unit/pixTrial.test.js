@@ -59,7 +59,7 @@ test('pix-trial: prova certa e sem sessao aberta => credenciais como antes e tri
   assert.strictEqual(res.body.password, 'senhaNova1');
   assert.strictEqual(estado.acesso, 1);
   assert.ok(gravouTrial(db));
-  assert.deepStrictEqual(estado.tratar, [{ username: '52998224725', mac: PAG.mac, empresaId: 5, manterMesmoAparelho: true }]);
+  assert.deepStrictEqual(estado.tratar, [{ username: 'e5_52998224725', mac: PAG.mac, empresaId: 5, manterMesmoAparelho: true }]);
 });
 
 test('pix-trial: CPF conectado em OUTRO aparelho => requer_desconexao, sem tocar no RADIUS nem gastar trial', async () => {
@@ -68,7 +68,7 @@ test('pix-trial: CPF conectado em OUTRO aparelho => requer_desconexao, sem tocar
   assert.strictEqual(res.statusCode, 200);
   assert.strictEqual(res.body.ok, false);
   assert.strictEqual(res.body.requer_desconexao, true);
-  assert.strictEqual(res.body.username, '52998224725');
+  assert.strictEqual(res.body.username, 'e5_52998224725');
   assert.ok(!res.body.password, 'nenhuma senha antes de o titular decidir');
   assert.strictEqual(estado.acesso, 0);
   assert.ok(!gravouTrial(db));

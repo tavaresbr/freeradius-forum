@@ -1,4 +1,5 @@
 const db = require("../../db");
+const { resolverUsername } = require("../utils/usernameRadius");
 const { getConfig } = require("../models/ConfigMercadoPago");
 const axios = require("axios");
 const { v4: uuidv4 } = require("uuid");
@@ -560,7 +561,7 @@ exports.gerarPagamentoCartao = async (req, res) => {
         if (asaas.STATUS_PAGO.includes(cobranca.status)) {
           const { resultado, cred } = await confirmarComCredencial(pagId);
           if (resultado === "approved") {
-            const finalUsername = cred?.username || clienteCpf || mac;
+            const finalUsername = cred?.username || await resolverUsername(empresaId, clienteCpf || mac);
             let senha = cred?.password || null;
             if (!senha) {
               try { senha = await obterSenhaRadius(finalUsername, { pagamentoId: pagId }); } catch (e) { /* tenta o polling */ }
@@ -756,7 +757,7 @@ exports.gerarPagamentoCartao = async (req, res) => {
           [plano.mikrotik_id]
         );
         gateway = mkResult[0]?.end_hotspot || mkResult[0]?.ip || null;
-        username = clienteCpf || mac;
+        username = await resolverUsername(empresaId, clienteCpf || mac);
       } catch (e) {
         console.warn("Falha ao buscar gateway apos cartao approved:", e.message);
       }
@@ -1240,7 +1241,8 @@ exports.verificarStatusPagamento = async (req, res) => {
     }
 
     const cpfLimpoResp = pagCpf ? pagCpf.replace(/\D/g, "") : null;
-    const usernameResp = cpfLimpoResp || mac;
+    // Username REAL do RADIUS (o mesmo que liberarUsuario grava): separado por empresa
+    const usernameResp = await resolverUsername(pagEmpresaId, cpfLimpoResp || mac);
 
     // GUARD: se status=approved mas radcheck ainda nao existe no RADIUS, e'
     // porque outra request concorrente (webhook ou polling anterior) ainda
@@ -1397,11 +1399,13 @@ exports.liberarPixTrial = async (req, res) => {
     //     do acesso que esta no ar e o login daqui seria recusado (Simultaneous-Use=1). Antes de tocar
     //     no RADIUS, devolve o aviso; o cliente decide e o front repete o pedido depois de desconectar.
     //     Nada e' gravado (nem trial_liberado_em), entao nao consome o limite de trials.
+    // Username REAL do RADIUS: separado por empresa (o mesmo que liberarUsuario usa na aprovacao)
+    const usernameTrial = await resolverUsername(pag.empresa_id, cpfCliente);
     const sessaoAberta = await tratarSessaoAtiva({
-      username: cpfCliente, mac: pag.mac, empresaId: pag.empresa_id, manterMesmoAparelho: true,
+      username: usernameTrial, mac: pag.mac, empresaId: pag.empresa_id, manterMesmoAparelho: true,
     });
     if (sessaoAberta.requer_desconexao) {
-      return res.json({ ok: false, username: cpfCliente, ...sessaoAberta });
+      return res.json({ ok: false, username: usernameTrial, ...sessaoAberta });
     }
 
     // 4. Criar usuario RADIUS ja com o CPF (usuario definitivo). Assim, quando o
@@ -1413,7 +1417,7 @@ exports.liberarPixTrial = async (req, res) => {
       pag.plano_id,
       pag.empresa_id,
       {
-        username: cpfCliente,
+        username: usernameTrial,
         duracaoSegundos: duracaoSeg,
         rateLimit: "2M/2M",
       }

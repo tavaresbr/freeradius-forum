@@ -1,5 +1,6 @@
 const { urlHttpSegura } = require("../utils/entradaSegura");
 const db = require("../../db");
+const { resolverUsername } = require("../utils/usernameRadius");
 const { gerarSenhaRadius } = require("../utils/radiusPassword");
 const { equipamentoDoCliente, verificarLeadExistente, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, podeReceberCredenciais, usernamePertenceAoLead, bloqueiaReliberacao, MSG_ACESSO_ATIVO, bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, cpfConfirmado } = require("../utils/leadUtils");
 const { notificarLiberacao } = require("../services/whatsappNotify");
@@ -134,7 +135,9 @@ exports.leadLogin = async (req, res) => {
 
     // Username: usar telefone limpo, ou email, ou MAC
     const telLimpo = telefone ? telefone.replace(/\D/g, '') : null;
-    const username = telLimpo || email || mac;
+    const usernameBase = telLimpo || email || mac;
+    // Username REAL do RADIUS: separado por empresa (e<id>_<base>); antigo sem prefixo so se ja e' desta empresa
+    const username = await resolverUsername(empresaId, usernameBase);
     const senha = gerarSenhaRadius(); // aleatoria; devolvida ao frontend/WhatsApp
 
     // Busca plano Lead da empresa
@@ -190,7 +193,7 @@ exports.leadLogin = async (req, res) => {
         // as credenciais de um acesso existente so voltam para o aparelho que ja o usou.
         const verificado = dataOk && await podeReceberCredenciais({ cpf, username, mac, empresaId });
         // Username deste fluxo e' telefone/e-mail/MAC: so devolve credencial se for o do proprio lead
-        const usernameDoLead = verificado && usernamePertenceAoLead(existing, username);
+        const usernameDoLead = verificado && usernamePertenceAoLead(existing, usernameBase);
         titularVerificado = usernameDoLead;
         // Cadastro legado sem data: registra so o novo aceite (nao troca contato/MAC de quem nao se provou)
         await atualizarLeadExistente(existing.id, empresaId, (dataOk || reivindicado)
@@ -221,7 +224,7 @@ exports.leadLogin = async (req, res) => {
 
     // Re-liberar troca senha e plano do username (telefone/e-mail/MAC): recusa se ele ja
     // tem acesso ativo e nao e' o username do titular verificado deste lead.
-    if (await bloqueiaReliberacao({ username, titularVerificado, usernameEhMac: username === mac, empresaId })) {
+    if (await bloqueiaReliberacao({ username, titularVerificado, usernameEhMac: usernameBase === mac, empresaId })) {
       return res.status(409).json({ message: MSG_ACESSO_ATIVO, requer_data_nascimento: true });
     }
 
@@ -777,10 +780,11 @@ exports.cadastroCliente = async (req, res) => {
 
       // Verificar se tem saldo ativo no RADIUS (modelo cumulativo)
       try {
-        const saldo = await verificarSaldoRadius(cpfLimpo);
+        const usernameCpf = await resolverUsername(empresaId, cpfLimpo); // username real desta empresa
+        const saldo = await verificarSaldoRadius(usernameCpf);
         // Em CPF sem pagamento a data nao prova nada: so o aparelho que ja usou o acesso recebe as
         // credenciais de volta (os demais seguem para os planos, sem expor nada do acesso atual).
-        if (saldo.temSaldo && await podeReceberCredenciais({ cpf: cpfLimpo, username: cpfLimpo, mac, empresaId })) {
+        if (saldo.temSaldo && await podeReceberCredenciais({ cpf: cpfLimpo, username: usernameCpf, mac, empresaId })) {
           // Buscar gateway do MikroTik
           let gateway = null;
           let mkId = null;
@@ -795,12 +799,12 @@ exports.cadastroCliente = async (req, res) => {
           return res.json({
             id: existing.id, nome: existing.nome, email: existing.email,
             existente: true, planoAtivo: true,
-            gateway, username: cpfLimpo, password: saldo.password,
+            gateway, username: usernameCpf, password: saldo.password,
             tempoRestante: saldo.tempoRestante,
             // Sessao aberta em outro aparelho: o portal oferece "desconectar a anterior e conectar aqui"
-            ...(await tratarSessaoAtiva({ username: cpfLimpo, mac, empresaId, autorizado: true })),
+            ...(await tratarSessaoAtiva({ username: usernameCpf, mac, empresaId, autorizado: true })),
             gateway_info: await montarGatewayInfo({
-              mikrotik_id: mkId, empresa_id: empresaId, mac, username: cpfLimpo,
+              mikrotik_id: mkId, empresa_id: empresaId, mac, username: usernameCpf,
             }),
           });
         }

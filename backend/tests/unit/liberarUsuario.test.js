@@ -33,7 +33,7 @@ test('liberarUsuario (novo): Max-All-Session em segundos, nunca Max-Daily-Sessio
   assert.ok(!/Max-Daily-Session/.test(sqlTodo(db)) && !/Max-Daily-Session/.test(flat(db)));
   const ins = db.calls.find((c) => /INSERT INTO radcheck/.test(c.sql));
   assert.ok(ins, 'INSERT radcheck');
-  const u = '52998224725';
+  const u = 'e5_52998224725';
   // Senha: o codigo atual grava senha ALEATORIA (nao mais == username); o que importa e' ser nao-vazia.
   assert.ok(ins.params[3] && String(ins.params[3]).length >= 6);
   assert.deepStrictEqual(ins.params.filter((_, i) => i !== 3), [
@@ -47,7 +47,7 @@ test('liberarUsuario: sem CPF usa MAC como username', async () => {
   const { db, mod, silencia } = montar(); const un = silencia();
   try { await mod.liberarUsuario({ mac: 'AA:BB:CC:DD:EE:FF', plano: 'Plano 1h', empresa_id: 5 }); } finally { un(); }
   const ins = db.calls.find((c) => /INSERT INTO radcheck/.test(c.sql));
-  assert.strictEqual(ins.params[0], 'AA:BB:CC:DD:EE:FF');
+  assert.strictEqual(ins.params[0], 'e5_AA:BB:CC:DD:EE:FF');
 });
 
 test('liberarUsuario: limpa radcheck/radreply/radusergroup antigos (por username)', async () => {
@@ -55,7 +55,7 @@ test('liberarUsuario: limpa radcheck/radreply/radusergroup antigos (por username
   try { await mod.liberarUsuario({ mac: 'm', plano: 'Plano 1h', empresa_id: 5, cpf: '52998224725' }); } finally { un(); }
   for (const t of ['radcheck', 'radreply', 'radusergroup']) {
     const d = db.calls.find((c) => new RegExp(`^DELETE FROM ${t} WHERE username = \\?$`).test(c.sql));
-    assert.ok(d, t); assert.deepStrictEqual(d.params, ['52998224725']);
+    assert.ok(d, t); assert.deepStrictEqual(d.params, ['e5_52998224725']);
   }
 });
 
@@ -64,7 +64,7 @@ test('liberarUsuario: Mikrotik-Rate-Limit up/down + Session-Timeout + WISPr em b
   try { await mod.liberarUsuario({ mac: 'm', plano: 'Plano 1h', empresa_id: 5, cpf: '52998224725' }); } finally { un(); }
   const r = db.calls.find((c) => /INSERT INTO radreply/.test(c.sql));
   for (const a of ['Mikrotik-Rate-Limit', 'Session-Timeout', 'WISPr-Bandwidth-Max-Up', 'WISPr-Bandwidth-Max-Down']) assert.match(r.sql, new RegExp(a));
-  const u = '52998224725';
+  const u = 'e5_52998224725';
   assert.deepStrictEqual(r.params, [u, '1M/2M', u, '3600', u, '1000000', u, '2000000']);
 });
 
@@ -74,14 +74,14 @@ test('liberarUsuario: liberado_em preenchido no INSERT radius_users (NOW + ON DU
   const c = db.calls.find((x) => /INSERT INTO radius_users/.test(x.sql));
   assert.match(c.sql, /liberado_em/); assert.match(c.sql, /VALUES \(\?, \?, \?, \?, NOW\(\)\)/);
   assert.match(c.sql, /ON DUPLICATE KEY UPDATE .*liberado_em = NOW\(\)/);
-  assert.deepStrictEqual(c.params, [5, '52998224725', 11, 3]);
+  assert.deepStrictEqual(c.params, [5, 'e5_52998224725', 11, 3]);
 });
 
 test('liberarUsuario: grupo = id do plano', async () => {
   const { db, mod, silencia } = montar(); const un = silencia();
   try { await mod.liberarUsuario({ mac: 'm', plano: 'Plano 1h', empresa_id: 5, cpf: '52998224725' }); } finally { un(); }
   const g = db.calls.find((c) => /INSERT INTO radusergroup/.test(c.sql));
-  assert.deepStrictEqual(g.params, ['52998224725', '11']);
+  assert.deepStrictEqual(g.params, ['e5_52998224725', '11']);
 });
 
 test('liberarUsuario: plano buscado filtrando por empresa_id', async () => {
@@ -118,10 +118,10 @@ test('liberarUsuario: dispara notificarLiberacao com portal_id/empresa e a mesma
   await new Promise((r) => setImmediate(r));
   assert.strictEqual(notificacoes.length, 1);
   assert.strictEqual(notificacoes[0].portal_id, 9); assert.strictEqual(notificacoes[0].empresa_id, 5);
-  assert.strictEqual(notificacoes[0].vars.username, '52998224725');
+  assert.strictEqual(notificacoes[0].vars.username, 'e5_52998224725');
   assert.strictEqual(notificacoes[0].vars.password, gravada);
-  assert.strictEqual(notificacoes[0].vars.login_url, `http://hotspot.local/login?username=52998224725&password=${gravada}`);
-  if (ret) assert.deepStrictEqual(ret, { username: '52998224725', password: gravada, tempoAcumulado: 0 });
+  assert.strictEqual(notificacoes[0].vars.login_url, `http://hotspot.local/login?username=e5_52998224725&password=${gravada}`);
+  if (ret) assert.deepStrictEqual(ret, { username: 'e5_52998224725', password: gravada, tempoAcumulado: 0 });
 });
 
 test('liberarUsuario: falha no WhatsApp nao bloqueia a liberacao', async () => {
@@ -145,7 +145,7 @@ test('liberarUsuario (upgrade com sessao ativa + CoA ok): mesmos atributos, sem 
   assert.ok(attrs.length >= 4);
   const ru = db.calls.find((c) => /INSERT INTO radius_users/.test(c.sql));
   assert.match(ru.sql, /NOW\(\)/); assert.match(ru.sql, /liberado_em = NOW\(\)/);
-  assert.deepStrictEqual(coaCalls, [{ username: '52998224725', sessionTimeout: 3600, rateLimit: '1M/2M' }]);
+  assert.deepStrictEqual(coaCalls, [{ username: 'e5_52998224725', sessionTimeout: 3600, rateLimit: '1M/2M' }]);
   assert.ok(!db.calls.some((c) => /^DELETE FROM radcheck/.test(c.sql)), 'nao recria usuario');
 });
 

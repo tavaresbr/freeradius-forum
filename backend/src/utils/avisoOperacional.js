@@ -45,7 +45,10 @@ async function selecionarConectados(db, empresaId, equipamentoId) {
           SELECT 1 FROM radius_users ru JOIN radacct ra
             ON ra.username COLLATE utf8mb4_unicode_ci = ru.username COLLATE utf8mb4_unicode_ci
           WHERE ru.empresa_id = ? AND ra.acctstoptime IS NULL ${filtroEq}
-            AND ru.username COLLATE utf8mb4_unicode_ci = REPLACE(REPLACE(REPLACE(l.cpf, '.', ''), '-', ''), ' ', '') COLLATE utf8mb4_unicode_ci
+            AND ru.username COLLATE utf8mb4_unicode_ci IN (
+                  REPLACE(REPLACE(REPLACE(l.cpf, '.', ''), '-', ''), ' ', '') COLLATE utf8mb4_unicode_ci,
+                  CONCAT('e', ru.empresa_id, '_', REPLACE(REPLACE(REPLACE(l.cpf, '.', ''), '-', ''), ' ', '')) COLLATE utf8mb4_unicode_ci
+                )
         )
       ORDER BY l.id ASC LIMIT ${MAX_DESTINATARIOS * 2}`,
     params

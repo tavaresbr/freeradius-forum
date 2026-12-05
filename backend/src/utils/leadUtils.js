@@ -1,4 +1,5 @@
 const db = require("../../db");
+const { resolverUsername } = require("./usernameRadius");
 const { normalizarDataNascimento } = require("./dataNascimento");
 const { normalizarCampos } = require("./camposPortal");
 const dobTentativas = require("./dobTentativas");
@@ -287,7 +288,7 @@ async function verificarSaldoRadius(username) {
 async function bloqueiaPagamentoAlheio({ cpf, mac, empresaId }) {
   const cpfLimpo = String(cpf || "").replace(/\D/g, "");
   if (cpfLimpo.length !== 11) return false;
-  const saldo = await verificarSaldoRadius(cpfLimpo);
+  const saldo = await verificarSaldoRadius(await resolverUsername(empresaId, cpfLimpo));
   if (!(saldo.existe && saldo.temSaldo)) return false;
   let query = "SELECT mac FROM leads WHERE REPLACE(REPLACE(cpf, '.', ''), '-', '') = ?";
   const params = [cpfLimpo];
