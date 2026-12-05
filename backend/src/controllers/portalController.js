@@ -1,3 +1,4 @@
+const { validarConfigVisual, corValida } = require('../utils/portalConfigVisual');
 const { checarLimiteSeguro } = require('../utils/assinatura');
 const { urlHttpSegura, urlPortalSegura } = require('../utils/entradaSegura');
 const db = require("../../db");
@@ -115,6 +116,16 @@ exports.atualizarPortal = async (req, res) => {
         return res.status(400).json({ error: 'Link do portal inválido (use http://, https:// ou um caminho do site)' });
       }
     }
+    // Editor Visual: cores hex e tamanhos limitados (nada de lixo no JSON do portal).
+    if (configuracoesFinal && typeof configuracoesFinal === 'object') {
+      const v = validarConfigVisual(configuracoesFinal);
+      if (!v.ok) return res.status(400).json({ error: v.erro, message: v.erro });
+    }
+    for (const c of [cor_primaria, cor_fundo]) {
+      if (c && !corValida(String(c))) {
+        return res.status(400).json({ error: 'Cor inválida (use o formato #RRGGBB)', message: 'Cor inválida (use o formato #RRGGBB)' });
+      }
+    }
     const configJson = configuracoesFinal
       ? (typeof configuracoesFinal === 'string' ? configuracoesFinal : JSON.stringify(configuracoesFinal))
       : portal.configuracoes;
@@ -146,7 +157,7 @@ exports.atualizarPortal = async (req, res) => {
         req.empresa_id
       ]
     );
-    res.json({ message: "Portal atualizado" });
+    res.json({ message: "Portal atualizado", salvo_em: new Date().toISOString() });
   } catch (err) {
     console.error("Erro ao atualizar portal:", err);
     res.status(500).json({ message: "Erro ao atualizar portal" });

@@ -299,11 +299,16 @@ export default function PortalEditor() {
           whatsapp_template: whatsTemplate,
         }),
       });
-      if (!res.ok) throw new Error("Erro ao salvar");
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e.error || e.message || "Erro ao salvar");
+      }
+      baseRef.current = JSON.stringify(config);
+      setSalvoEm(Date.now());
       setMsg("Salvo!");
       setTimeout(() => setMsg(""), 2000);
     } catch (err) {
-      setMsg("Erro ao salvar");
+      setMsg(err.message || "Erro ao salvar");
     } finally {
       setSaving(false);
     }
@@ -365,41 +370,57 @@ export default function PortalEditor() {
     );
   };
 
-  const ColorDot = ({ field, label }) => (
-    <div className="relative">
-      <button
-        onClick={() => setShowColorPicker(showColorPicker === field ? null : field)}
-        className="flex items-center gap-2 cursor-pointer group"
-        title={label}
-      >
-        <div
-          className="w-6 h-6 rounded-full border-2 border-white/30 group-hover:border-blue-400 transition-colors shadow-lg"
-          style={{ backgroundColor: config[field] }}
-        />
-        <span className="text-[10px] text-white/60 group-hover:text-blue-300 transition-colors">{label}</span>
-      </button>
-      {showColorPicker === field && (
-        <div className="absolute top-8 left-0 z-50 bg-[#1a1d27] border border-gray-700 rounded-lg p-3 shadow-2xl">
-          <input
-            type="color"
-            value={config[field]}
-            onChange={(e) => setConfig({ ...config, [field]: e.target.value })}
-            className="w-32 h-8 rounded cursor-pointer bg-transparent border-0"
-          />
-          <input
-            type="text"
-            value={config[field]}
-            onChange={(e) => setConfig({ ...config, [field]: e.target.value })}
-            className="w-32 mt-1 bg-[#0d1117] border border-gray-600 text-white rounded px-2 py-1 text-xs font-mono"
-          />
-          <button
-            onClick={() => setShowColorPicker(null)}
-            className="w-full mt-1 text-xs text-blue-400 hover:text-blue-300 cursor-pointer"
-          >OK</button>
-        </div>
-      )}
-    </div>
-  );
+
+  // ===== Novo layout: trilho + painel + canvas =====
+  const [secao, setSecao] = useState("aparencia");
+  const [device, setDevice] = useState("celular");
+  const [salvoEm, setSalvoEm] = useState(null);
+  const [, setTick] = useState(0);
+  const baseRef = useRef(null);          // JSON da ultima versao salva/carregada
+  const histRef = useRef([]);            // pilha para Desfazer
+  const ultimoRef = useRef(null);        // ultimo snapshot observado
+  const pularHistRef = useRef(false);
+  const DEVICES = { celular: { label: "Celular", icon: "📱", w: 400 }, tablet: { label: "Tablet", icon: "▮", w: 720 }, desktop: { label: "Desktop", icon: "🖥", w: 1100 } };
+  const configJson = JSON.stringify(config);
+  const sujo = baseRef.current !== null && baseRef.current !== configJson;
+
+  useEffect(() => {
+    if (loading || !Object.keys(config).length) return;
+    if (baseRef.current === null) { baseRef.current = configJson; ultimoRef.current = configJson; return; }
+    if (pularHistRef.current) { pularHistRef.current = false; ultimoRef.current = configJson; return; }
+    const t = setTimeout(() => {
+      if (ultimoRef.current && ultimoRef.current !== configJson) {
+        histRef.current = [...histRef.current.slice(-49), ultimoRef.current];
+      }
+      ultimoRef.current = configJson;
+    }, 500);
+    return () => clearTimeout(t);
+  }, [configJson, loading]);
+
+  useEffect(() => { const i = setInterval(() => setTick((n) => n + 1), 30000); return () => clearInterval(i); }, []);
+  useEffect(() => {
+    const aviso = (e) => { if (baseRef.current !== null && baseRef.current !== JSON.stringify(config)) { e.preventDefault(); e.returnValue = ""; } };
+    window.addEventListener("beforeunload", aviso);
+    return () => window.removeEventListener("beforeunload", aviso);
+  });
+
+  const desfazer = () => {
+    const anterior = histRef.current.pop();
+    if (!anterior) return;
+    pularHistRef.current = true;
+    setConfig(JSON.parse(anterior));
+  };
+  const restaurarPadrao = () => {
+    if (!window.confirm("Restaurar cores e textos padrão deste tipo de portal? (não salva até você clicar em Salvar)")) return;
+    const d = defaultConfigs[portal.tipo] || defaultConfigs.lgpd;
+    setConfig({ ...config, ...d, logo_url: config.logo_url, campos: config.campos });
+  };
+  const textoSalvo = () => {
+    if (sujo) return { t: "● Alterações não salvas", c: "text-amber-400" };
+    if (!salvoEm) return { t: "● Sem alterações", c: "text-gray-500" };
+    const min = Math.floor((Date.now() - salvoEm) / 60000);
+    return { t: min < 1 ? "● Salvo agora" : `● Salvo há ${min} min`, c: "text-green-400" };
+  };
 
   if (loading) {
     return <AdminLayout><div className="flex items-center justify-center h-64 text-gray-500">Carregando...</div></AdminLayout>;
@@ -421,41 +442,379 @@ export default function PortalEditor() {
 
   return (
     <AdminLayout>
-      {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      {/* Barra superior */}
+      <div className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 mb-3 py-2 bg-[#0f1117] border-b border-gray-800">
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate(`/admin/${empresaSlug}/portais`)} className="p-2 text-gray-400 hover:text-white hover:bg-[#252b3b] rounded-lg cursor-pointer">
+          <button onClick={() => { if (!sujo || window.confirm("Há alterações não salvas. Sair mesmo assim?")) navigate(`/admin/${empresaSlug}/portais`); }} className="p-2 text-gray-400 hover:text-white hover:bg-[#252b3b] rounded-lg cursor-pointer" title="Voltar">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" /></svg>
           </button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-bold text-white">Editor Visual</h1>
               <span className={`px-2 py-0.5 text-xs font-semibold rounded border ${badge.cls}`}>{badge.label}</span>
+              <span className="text-xs text-gray-500">{portal.nome}</span>
             </div>
-            <p className="text-xs text-gray-500">Clique nos elementos para editar diretamente</p>
+            <p className={`text-xs ${textoSalvo().c}`}>{textoSalvo().t}</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {msg && <span className={`text-sm ${msg === "Salvo!" ? "text-green-400" : "text-red-400"}`}>{msg}</span>}
-          <button onClick={() => navigate(`/admin/${empresaSlug}/portais`)} className="px-4 py-2 border border-gray-700 text-gray-300 rounded-lg hover:bg-[#252b3b] cursor-pointer text-sm">Voltar</button>
-          <button onClick={handleSave} disabled={saving} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-500 cursor-pointer text-sm disabled:opacity-50">
-            {saving ? "Salvando..." : "💾 Salvar"}
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {msg && <span className={`text-sm ${msg === "Salvo!" || msg === "Logo atualizada!" ? "text-green-400" : "text-red-400"}`}>{msg}</span>}
+          <button onClick={desfazer} disabled={!histRef.current.length} className="px-3 py-2 border border-gray-700 text-gray-300 rounded-lg hover:bg-[#252b3b] cursor-pointer text-sm disabled:opacity-40 disabled:cursor-not-allowed">↶ Desfazer</button>
+          <button onClick={handleSave} disabled={saving} className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-500 cursor-pointer text-sm disabled:opacity-50">{saving ? "Salvando..." : "💾 Salvar"}</button>
         </div>
       </div>
 
-      {/* Editor Canvas */}
-      <div className="relative rounded-xl overflow-hidden border border-gray-700 shadow-2xl" style={{ minHeight: "calc(100vh - 200px)" }}>
-        {/* Color Controls Bar */}
-        <div className="absolute top-3 right-3 z-40 flex items-center gap-3 bg-black/60 backdrop-blur-sm rounded-full px-4 py-2">
-          <ColorDot field="cor_fundo_1" label="Fundo 1" />
-          <ColorDot field="cor_fundo_2" label="Fundo 2" />
-          <ColorDot field="cor_botao" label="Botão" />
+      <input type="file" ref={fileInputRef} className="hidden" accept="image/png, image/jpeg, image/webp, image/gif, image/svg+xml" onChange={handleLogoUpload} />
+
+      <div className="flex flex-col lg:flex-row rounded-xl border border-gray-700 overflow-hidden bg-[#0f1117]" style={{ minHeight: "calc(100vh - 190px)" }}>
+        {/* Trilho de seções */}
+        <nav className="flex lg:flex-col gap-1 p-2 bg-[#151821] border-b lg:border-b-0 lg:border-r border-gray-800 overflow-x-auto">
+            {(true) && (<button onClick={() => setSecao("aparencia")} title="Aparência" className={`flex lg:flex-col items-center justify-center gap-0.5 w-12 h-12 lg:w-14 lg:h-14 rounded-xl text-lg cursor-pointer transition-colors ${secao === "aparencia" ? "bg-blue-600 text-white" : "text-gray-400 hover:bg-[#252b3b]"}`}><span>🎨</span><span className="hidden lg:block text-[9px]">Aparência</span></button>)}
+            {(true) && (<button onClick={() => setSecao("textos")} title="Textos" className={`flex lg:flex-col items-center justify-center gap-0.5 w-12 h-12 lg:w-14 lg:h-14 rounded-xl text-lg cursor-pointer transition-colors ${secao === "textos" ? "bg-blue-600 text-white" : "text-gray-400 hover:bg-[#252b3b]"}`}><span>✏️</span><span className="hidden lg:block text-[9px]">Textos</span></button>)}
+            {(portal.tipo === "planos") && (<button onClick={() => setSecao("pagamento")} title="Pagamento" className={`flex lg:flex-col items-center justify-center gap-0.5 w-12 h-12 lg:w-14 lg:h-14 rounded-xl text-lg cursor-pointer transition-colors ${secao === "pagamento" ? "bg-blue-600 text-white" : "text-gray-400 hover:bg-[#252b3b]"}`}><span>💳</span><span className="hidden lg:block text-[9px]">Pagamento</span></button>)}
+            {(true) && (<button onClick={() => setSecao("campanha")} title="Pré-portal" className={`flex lg:flex-col items-center justify-center gap-0.5 w-12 h-12 lg:w-14 lg:h-14 rounded-xl text-lg cursor-pointer transition-colors ${secao === "campanha" ? "bg-blue-600 text-white" : "text-gray-400 hover:bg-[#252b3b]"}`}><span>🖼️</span><span className="hidden lg:block text-[9px]">Pré-portal</span></button>)}
+            {(true) && (<button onClick={() => setSecao("whatsapp")} title="WhatsApp" className={`flex lg:flex-col items-center justify-center gap-0.5 w-12 h-12 lg:w-14 lg:h-14 rounded-xl text-lg cursor-pointer transition-colors ${secao === "whatsapp" ? "bg-blue-600 text-white" : "text-gray-400 hover:bg-[#252b3b]"}`}><span>💬</span><span className="hidden lg:block text-[9px]">WhatsApp</span></button>)}
+        </nav>
+
+        {/* Painel de edição */}
+        <aside className="lg:w-[380px] lg:max-h-[calc(100vh-190px)] overflow-y-auto p-4 bg-[#1a1d27] border-b lg:border-b-0 lg:border-r border-gray-800 shrink-0">
+          {secao === "aparencia" && (<>
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-2">Cores</h3>
+                <div className="flex flex-wrap gap-2">
+                  <div className="flex-1 min-w-[90px]"><label className="block text-xs text-gray-400 mb-1">Fundo 1</label><div className="flex items-center gap-2 bg-[#0d1117] border border-gray-700 rounded-lg p-1.5"><input type="color" value={config["cor_fundo_1"] || "#000000"} onChange={(e) => setConfig({ ...config, ["cor_fundo_1"]: e.target.value })} className="w-7 h-7 rounded cursor-pointer bg-transparent border-0 p-0" /><input type="text" value={config["cor_fundo_1"] || ""} onChange={(e) => setConfig({ ...config, ["cor_fundo_1"]: e.target.value })} className="w-full bg-transparent text-xs font-mono text-gray-200 outline-none" maxLength={7} /></div></div>
+                  <div className="flex-1 min-w-[90px]"><label className="block text-xs text-gray-400 mb-1">Fundo 2</label><div className="flex items-center gap-2 bg-[#0d1117] border border-gray-700 rounded-lg p-1.5"><input type="color" value={config["cor_fundo_2"] || "#000000"} onChange={(e) => setConfig({ ...config, ["cor_fundo_2"]: e.target.value })} className="w-7 h-7 rounded cursor-pointer bg-transparent border-0 p-0" /><input type="text" value={config["cor_fundo_2"] || ""} onChange={(e) => setConfig({ ...config, ["cor_fundo_2"]: e.target.value })} className="w-full bg-transparent text-xs font-mono text-gray-200 outline-none" maxLength={7} /></div></div>
+                  <div className="flex-1 min-w-[90px]"><label className="block text-xs text-gray-400 mb-1">Botão</label><div className="flex items-center gap-2 bg-[#0d1117] border border-gray-700 rounded-lg p-1.5"><input type="color" value={config["cor_botao"] || "#000000"} onChange={(e) => setConfig({ ...config, ["cor_botao"]: e.target.value })} className="w-7 h-7 rounded cursor-pointer bg-transparent border-0 p-0" /><input type="text" value={config["cor_botao"] || ""} onChange={(e) => setConfig({ ...config, ["cor_botao"]: e.target.value })} className="w-full bg-transparent text-xs font-mono text-gray-200 outline-none" maxLength={7} /></div></div>
+                </div>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-white mb-2">Logo</h3>
+                <div className="flex items-center gap-3 bg-[#0d1117] border border-gray-700 rounded-lg p-3">
+                  {config.logo_url ? <img src={config.logo_url} alt="Logo" className="h-10 max-w-[90px] object-contain" /> : <span className="text-xs text-gray-500">Sem logo</span>}
+                  <div className="ml-auto flex gap-2">
+                    <button onClick={() => fileInputRef.current && fileInputRef.current.click()} className="px-3 py-1.5 text-xs bg-blue-600 text-white rounded-lg hover:bg-blue-500 cursor-pointer">{config.logo_url ? "Trocar" : "Enviar"}</button>
+                    {config.logo_url && <button onClick={() => setConfig({ ...config, logo_url: "" })} className="px-3 py-1.5 text-xs border border-gray-700 text-gray-300 rounded-lg hover:bg-[#252b3b] cursor-pointer">Remover</button>}
+                  </div>
+                </div>
+                <p className="text-[11px] text-gray-500 mt-1">PNG, JPG, WEBP, GIF ou SVG.</p>
+              </div>
+              <button onClick={restaurarPadrao} className="text-xs text-gray-400 hover:text-white underline cursor-pointer">Restaurar padrão do tipo</button>
+            </div>
+          </>)}
+          {secao === "textos" && (<>
+            <div className="space-y-3">
+              <div><label className="block text-xs font-medium text-gray-400 mb-1">Título</label><input type="text" value={config["titulo"] || ""} onChange={(e) => setConfig({ ...config, ["titulo"]: e.target.value })} className="w-full bg-[#0d1117] border border-gray-700 text-white rounded-lg px-3 py-2 text-sm" /></div>
+              <div><label className="block text-xs font-medium text-gray-400 mb-1">Subtítulo</label><input type="text" value={config["subtitulo"] || ""} onChange={(e) => setConfig({ ...config, ["subtitulo"]: e.target.value })} className="w-full bg-[#0d1117] border border-gray-700 text-white rounded-lg px-3 py-2 text-sm" /></div>
+              <div><label className="block text-xs font-medium text-gray-400 mb-1">Texto do botão</label><input type="text" value={config["texto_botao"] || ""} onChange={(e) => setConfig({ ...config, ["texto_botao"]: e.target.value })} className="w-full bg-[#0d1117] border border-gray-700 text-white rounded-lg px-3 py-2 text-sm" /></div>
+              <div><label className="block text-xs font-medium text-gray-400 mb-1">Texto do rodapé</label><input type="text" value={config["texto_rodape"] || ""} onChange={(e) => setConfig({ ...config, ["texto_rodape"]: e.target.value })} className="w-full bg-[#0d1117] border border-gray-700 text-white rounded-lg px-3 py-2 text-sm" /></div>
+              {portal.tipo === "lgpd" && (
+                <div><label className="block text-xs font-medium text-gray-400 mb-1">Texto do aceite LGPD</label><textarea rows={5} value={config.texto_lgpd || ""} onChange={(e) => setConfig({ ...config, texto_lgpd: e.target.value })} className="w-full bg-[#0d1117] border border-gray-700 text-white rounded-lg px-3 py-2 text-xs" /></div>
+              )}
+              <p className="text-[11px] text-gray-500">Você também pode clicar direto nos textos do preview para editar.</p>
+            </div>
+          </>)}
+          {secao === "pagamento" && portal.tipo === "planos" && (<>
+      {/* Métodos de Pagamento (só portal tipo planos) */}
+      {portal.tipo === "planos" && (
+        <div className="bg-[#1a1d27] border border-gray-700 rounded-xl p-4">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-8 h-8 bg-blue-900/30 rounded-lg flex items-center justify-center">
+              <svg className="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/>
+              </svg>
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white">Métodos de Pagamento</h2>
+              <p className="text-xs text-gray-500">Escolha quais formas de pagamento ficam visíveis no portal</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* PIX */}
+            <div className={`flex items-center justify-between p-4 rounded-lg border ${config.pagamento_pix_ativo !== false ? "border-green-800/50 bg-green-900/10" : "border-gray-800 bg-[#0f111a]"}`}>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#0f111a] flex items-center justify-center">
+                  <svg className="w-5 h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                  </svg>
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-white">PIX</p>
+                  <p className="text-xs text-gray-500">QR Code instantâneo</p>
+                </div>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.pagamento_pix_ativo !== false}
+                  onChange={(e) => {
+                    const novo = e.target.checked;
+                    // Nao deixa desligar os dois ao mesmo tempo
+                    if (!novo && config.pagamento_cartao_ativo === false) {
+                      alert("Pelo menos um método de pagamento deve ficar ativo.");
+                      return;
+                    }
+                    setConfig({ ...config, pagamento_pix_ativo: novo });
+                  }}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-gray-700 peer-checked:bg-green-600 rounded-full peer transition-colors"></div>
+                <div className="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
+              </label>
+            </div>
+
+            {/* Cartão */}
+            <div className={`flex items-center justify-between p-4 rounded-lg border ${config.pagamento_cartao_ativo !== false ? "border-blue-800/50 bg-blue-900/10" : "border-gray-800 bg-[#0f111a]"}`}>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#0f111a] flex items-center justify-center">
+                  <svg className="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/>
+                  </svg>
+                </div>
+                <div>
+                  <p className="text-sm font-medium text-white">Cartão de Crédito</p>
+                  <p className="text-xs text-gray-500">Pagamento processado</p>
+                </div>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.pagamento_cartao_ativo !== false}
+                  onChange={(e) => {
+                    const novo = e.target.checked;
+                    if (!novo && config.pagamento_pix_ativo === false) {
+                      alert("Pelo menos um método de pagamento deve ficar ativo.");
+                      return;
+                    }
+                    setConfig({ ...config, pagamento_cartao_ativo: novo });
+                  }}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-gray-700 peer-checked:bg-blue-600 rounded-full peer transition-colors"></div>
+                <div className="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
+              </label>
+            </div>
+          </div>
+
+          <p className="mt-3 text-xs text-gray-500">
+            Se apenas um método estiver ativo, o portal irá direto para ele sem exibir a tela de escolha.
+          </p>
+
+          {/* Acesso Free 5min ao copiar PIX */}
+          <div className="mt-6 pt-6 border-t border-gray-800">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 bg-emerald-900/30 rounded-lg flex items-center justify-center">
+                  <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+                  </svg>
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-white">Acesso grátis ao copiar PIX</h3>
+                  <p className="text-xs text-gray-500">Libera internet temporária pro cliente abrir o app e pagar</p>
+                </div>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.pix_trial_enabled === true}
+                  onChange={(e) => setConfig({ ...config, pix_trial_enabled: e.target.checked })}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-gray-700 peer-checked:bg-emerald-600 rounded-full peer transition-colors"></div>
+                <div className="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
+              </label>
+            </div>
+
+            {config.pix_trial_enabled && (
+              <div className="pl-11 space-y-2">
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-gray-400">Duração:</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="30"
+                    value={config.pix_trial_duracao_minutos || 5}
+                    onChange={(e) => setConfig({ ...config, pix_trial_duracao_minutos: parseInt(e.target.value, 10) || 5 })}
+                    className="w-20 bg-[#0d1117] border border-gray-700 text-gray-200 text-sm rounded-lg px-3 py-1.5 focus:ring-1 focus:ring-emerald-500"
+                  />
+                  <span className="text-xs text-gray-400">minutos</span>
+                </div>
+                <p className="text-xs text-gray-500 leading-relaxed">
+                  Ao clicar em "Copiar PIX", o cliente recebe acesso temporário à internet para abrir o app do banco.
+                  Limite: 1 liberação a cada 24 h por CPF. Se o cliente não pagar, fica bloqueado até completar o pagamento.
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+          </>)}
+          {secao === "campanha" && (<>
+      {/* Pré-Portal (Campanha) */}
+      <div className="bg-[#1a1d27] border border-gray-700 rounded-xl p-4">
+        <div className="flex items-center gap-3 mb-1">
+          <div className="w-8 h-8 bg-purple-900/30 rounded-lg flex items-center justify-center">
+            <svg className="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z" />
+            </svg>
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-white">Pré-Portal (Campanha)</h2>
+            <p className="text-xs text-gray-500">Conteúdo exibido antes do portal (stories, vídeo, banner)</p>
+          </div>
         </div>
 
+        <div className="mt-4 space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-gray-400 mb-1.5">Campanha ativa</label>
+            <select
+              value={campanhaAtivaId === null ? "" : String(campanhaAtivaId)}
+              onChange={(e) => salvarCampanha(e.target.value)}
+              className="w-full bg-[#0d1117] border border-gray-700 text-gray-300 text-sm rounded-lg px-3 py-2.5 focus:ring-1 focus:ring-purple-500 focus:border-purple-500"
+            >
+              <option value="">— Nenhuma —</option>
+              {campanhasDisponiveis.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  {c.nome} ({c.total_itens} {c.total_itens === 1 ? "item" : "itens"})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <a
+              href={`/admin/${empresaSlug}/campanhas`}
+              className="text-xs text-purple-400 hover:text-purple-300 transition-colors"
+            >
+              Gerenciar campanhas →
+            </a>
+          </div>
+        </div>
+      </div>
+
+          </>)}
+          {secao === "whatsapp" && (<>
+      {/* Notificação WhatsApp */}
+      <div className="bg-[#1a1d27] border border-gray-700 rounded-xl p-4">
+        <div className="flex items-center justify-between mb-4">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 bg-green-900/30 rounded-lg flex items-center justify-center">
+              <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 20l1.3-3.9A9 9 0 113.9 18.7L3 20zm9-14a7 7 0 00-5.9 10.7l.3.5-.8 2.3 2.4-.8.5.3A7 7 0 1012 6z"/>
+              </svg>
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-white">Notificação WhatsApp</h2>
+              <p className="text-xs text-gray-500">Mensagem enviada automaticamente ao liberar acesso via este portal</p>
+            </div>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer">
+            <input
+              type="checkbox"
+              checked={whatsEnabled}
+              onChange={(e) => setWhatsEnabled(e.target.checked)}
+              className="sr-only peer"
+            />
+            <div className="w-11 h-6 bg-gray-700 peer-checked:bg-green-600 rounded-full peer peer-focus:ring-2 peer-focus:ring-green-500/50 transition-colors"></div>
+            <div className="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
+          </label>
+        </div>
+
+        <div className={`space-y-4 ${!whatsEnabled ? "opacity-50 pointer-events-none" : ""}`}>
+          {/* Variaveis */}
+          <div>
+            <p className="text-xs text-gray-400 mb-2">Variáveis disponíveis (clique para inserir no cursor):</p>
+            <div className="flex flex-wrap gap-2">
+              {WHATS_VARS.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => inserirVariavel(v)}
+                  className="px-2.5 py-1 text-xs font-mono bg-[#0d1117] border border-gray-700 text-green-400 rounded hover:bg-green-900/20 hover:border-green-700 transition-colors cursor-pointer"
+                >
+                  {`{{${v}}}`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Template */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-gray-400 mb-1.5">Mensagem</label>
+              <textarea
+                ref={whatsTextareaRef}
+                value={whatsTemplate}
+                onChange={(e) => setWhatsTemplate(e.target.value)}
+                rows={10}
+                placeholder="✅ Acesso liberado!&#10;&#10;Olá {{nome}}! Seu plano {{plano}} foi ativado..."
+                className="w-full bg-[#0d1117] border border-gray-700 text-gray-200 text-sm rounded-lg px-3 py-2.5 focus:ring-1 focus:ring-green-500 focus:border-green-500 font-mono resize-none"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-gray-400">Preview (com dados de exemplo)</label>
+                <button
+                  type="button"
+                  onClick={gerarPreviewWhats}
+                  className="text-xs text-green-400 hover:text-green-300 cursor-pointer"
+                >
+                  Atualizar preview
+                </button>
+              </div>
+              <div className="bg-[#0d1117] border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-gray-300 whitespace-pre-wrap min-h-[245px] font-mono">
+                {whatsPreview || <span className="text-gray-600">Clique em "Atualizar preview" para visualizar</span>}
+              </div>
+            </div>
+          </div>
+
+          {/* Teste real */}
+          <div className="border-t border-gray-800 pt-4">
+            <label className="block text-xs font-medium text-gray-400 mb-1.5">Enviar mensagem de teste real</label>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={whatsTesteTel}
+                onChange={(e) => setWhatsTesteTel(e.target.value)}
+                placeholder="(41) 99999-9999"
+                className="flex-1 min-w-[200px] bg-[#0d1117] border border-gray-700 text-gray-300 text-sm rounded-lg px-3 py-2 focus:ring-1 focus:ring-green-500 focus:border-green-500"
+              />
+              <button
+                type="button"
+                onClick={enviarTesteWhats}
+                className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg font-medium cursor-pointer"
+              >
+                Enviar teste
+              </button>
+            </div>
+            {whatsTesteMsg && (
+              <div className={`mt-2 text-xs ${whatsTesteMsg.ok === true ? "text-green-400" : whatsTesteMsg.ok === false ? "text-red-400" : "text-gray-400"}`}>
+                {whatsTesteMsg.msg}
+              </div>
+            )}
+            <p className="mt-2 text-xs text-gray-500">
+              O teste usa o template atual (ainda não salvo) renderizado com dados fictícios.
+            </p>
+          </div>
+        </div>
+      </div>
+          </>)}
+        </aside>
+
+        {/* Canvas com preview */}
+        <section className="flex-1 min-w-0 flex flex-col items-center overflow-auto bg-[#0f1117]" style={{ backgroundImage: "radial-gradient(rgba(100,116,139,.35) 1px, transparent 1px)", backgroundSize: "18px 18px" }}>
+          <div className="mt-3 flex gap-1 bg-[#1a1d27] rounded-xl p-1">
+            {Object.entries(DEVICES).map(([k, d]) => (
+              <button key={k} onClick={() => setDevice(k)} className={`px-3 py-1.5 rounded-lg text-xs cursor-pointer ${device === k ? "bg-blue-600 text-white" : "text-gray-400 hover:text-white"}`}>{d.icon} {d.label}</button>
+            ))}
+          </div>
+          <div className="w-full flex justify-center p-4">
+            <div className="w-full overflow-hidden shadow-2xl transition-all duration-300" style={{ maxWidth: DEVICES[device].w, borderRadius: device === "celular" ? 32 : 16, border: "8px solid #475569" }}>
         {/* Portal Preview - Mirrors the real portal layout */}
         <div
-          className="min-h-[700px] flex items-center justify-center px-4 py-12 transition-colors duration-300"
+          className="min-h-[680px] flex items-center justify-center px-4 py-10 transition-all duration-300"
           style={{ background: `linear-gradient(135deg, ${config.cor_fundo_1}, ${config.cor_fundo_2})` }}
         >
           <div className="w-full max-w-md">
@@ -500,7 +859,7 @@ export default function PortalEditor() {
               </div>
 
               {/* Título */}
-              <EditableText field="titulo" tag="h1" className="text-3xl font-bold text-white mb-2" />
+              <EditableText field="titulo" tag="h1" className="text-3xl font-bold mb-2" style={{ color: "#ffffff" }} />
 
               {/* Subtítulo */}
               <EditableText field="subtitulo" tag="p" className="text-sm" style={{ color: `${config.cor_fundo_1}33` === '#00000033' ? '#93c5fd' : lightenColor(config.cor_fundo_1, 60) }} />
@@ -805,289 +1164,10 @@ export default function PortalEditor() {
               </div>
             </div>
           </div>
-        </div>
-      </div>
-
-      {/* Pré-Portal (Campanha) */}
-      <div className="mt-6 bg-[#1a1d27] border border-gray-700 rounded-xl p-6">
-        <div className="flex items-center gap-3 mb-1">
-          <div className="w-8 h-8 bg-purple-900/30 rounded-lg flex items-center justify-center">
-            <svg className="w-4 h-4 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z" />
-            </svg>
-          </div>
-          <div>
-            <h2 className="text-base font-semibold text-white">Pré-Portal (Campanha)</h2>
-            <p className="text-xs text-gray-500">Conteúdo exibido antes do portal (stories, vídeo, banner)</p>
-          </div>
-        </div>
-
-        <div className="mt-4 space-y-3">
-          <div>
-            <label className="block text-xs font-medium text-gray-400 mb-1.5">Campanha ativa</label>
-            <select
-              value={campanhaAtivaId === null ? "" : String(campanhaAtivaId)}
-              onChange={(e) => salvarCampanha(e.target.value)}
-              className="w-full bg-[#0d1117] border border-gray-700 text-gray-300 text-sm rounded-lg px-3 py-2.5 focus:ring-1 focus:ring-purple-500 focus:border-purple-500"
-            >
-              <option value="">— Nenhuma —</option>
-              {campanhasDisponiveis.map((c) => (
-                <option key={c.id} value={String(c.id)}>
-                  {c.nome} ({c.total_itens} {c.total_itens === 1 ? "item" : "itens"})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <a
-              href={`/admin/${empresaSlug}/campanhas`}
-              className="text-xs text-purple-400 hover:text-purple-300 transition-colors"
-            >
-              Gerenciar campanhas →
-            </a>
-          </div>
-        </div>
-      </div>
-
-      {/* Métodos de Pagamento (só portal tipo planos) */}
-      {portal.tipo === "planos" && (
-        <div className="mt-6 bg-[#1a1d27] border border-gray-700 rounded-xl p-6">
-          <div className="flex items-center gap-3 mb-4">
-            <div className="w-8 h-8 bg-blue-900/30 rounded-lg flex items-center justify-center">
-              <svg className="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/>
-              </svg>
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-white">Métodos de Pagamento</h2>
-              <p className="text-xs text-gray-500">Escolha quais formas de pagamento ficam visíveis no portal</p>
             </div>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {/* PIX */}
-            <div className={`flex items-center justify-between p-4 rounded-lg border ${config.pagamento_pix_ativo !== false ? "border-green-800/50 bg-green-900/10" : "border-gray-800 bg-[#0f111a]"}`}>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-[#0f111a] flex items-center justify-center">
-                  <svg className="w-5 h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                  </svg>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-white">PIX</p>
-                  <p className="text-xs text-gray-500">QR Code instantâneo</p>
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={config.pagamento_pix_ativo !== false}
-                  onChange={(e) => {
-                    const novo = e.target.checked;
-                    // Nao deixa desligar os dois ao mesmo tempo
-                    if (!novo && config.pagamento_cartao_ativo === false) {
-                      alert("Pelo menos um método de pagamento deve ficar ativo.");
-                      return;
-                    }
-                    setConfig({ ...config, pagamento_pix_ativo: novo });
-                  }}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-gray-700 peer-checked:bg-green-600 rounded-full peer transition-colors"></div>
-                <div className="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
-              </label>
-            </div>
-
-            {/* Cartão */}
-            <div className={`flex items-center justify-between p-4 rounded-lg border ${config.pagamento_cartao_ativo !== false ? "border-blue-800/50 bg-blue-900/10" : "border-gray-800 bg-[#0f111a]"}`}>
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-[#0f111a] flex items-center justify-center">
-                  <svg className="w-5 h-5 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"/>
-                  </svg>
-                </div>
-                <div>
-                  <p className="text-sm font-medium text-white">Cartão de Crédito</p>
-                  <p className="text-xs text-gray-500">Pagamento processado</p>
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={config.pagamento_cartao_ativo !== false}
-                  onChange={(e) => {
-                    const novo = e.target.checked;
-                    if (!novo && config.pagamento_pix_ativo === false) {
-                      alert("Pelo menos um método de pagamento deve ficar ativo.");
-                      return;
-                    }
-                    setConfig({ ...config, pagamento_cartao_ativo: novo });
-                  }}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-gray-700 peer-checked:bg-blue-600 rounded-full peer transition-colors"></div>
-                <div className="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
-              </label>
-            </div>
           </div>
-
-          <p className="mt-3 text-xs text-gray-500">
-            Se apenas um método estiver ativo, o portal irá direto para ele sem exibir a tela de escolha.
-          </p>
-
-          {/* Acesso Free 5min ao copiar PIX */}
-          <div className="mt-6 pt-6 border-t border-gray-800">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 bg-emerald-900/30 rounded-lg flex items-center justify-center">
-                  <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
-                  </svg>
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-white">Acesso grátis ao copiar PIX</h3>
-                  <p className="text-xs text-gray-500">Libera internet temporária pro cliente abrir o app e pagar</p>
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={config.pix_trial_enabled === true}
-                  onChange={(e) => setConfig({ ...config, pix_trial_enabled: e.target.checked })}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-gray-700 peer-checked:bg-emerald-600 rounded-full peer transition-colors"></div>
-                <div className="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
-              </label>
-            </div>
-
-            {config.pix_trial_enabled && (
-              <div className="pl-11 space-y-2">
-                <div className="flex items-center gap-2">
-                  <label className="text-xs text-gray-400">Duração:</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="30"
-                    value={config.pix_trial_duracao_minutos || 5}
-                    onChange={(e) => setConfig({ ...config, pix_trial_duracao_minutos: parseInt(e.target.value, 10) || 5 })}
-                    className="w-20 bg-[#0d1117] border border-gray-700 text-gray-200 text-sm rounded-lg px-3 py-1.5 focus:ring-1 focus:ring-emerald-500"
-                  />
-                  <span className="text-xs text-gray-400">minutos</span>
-                </div>
-                <p className="text-xs text-gray-500 leading-relaxed">
-                  Ao clicar em "Copiar PIX", o cliente recebe acesso temporário à internet para abrir o app do banco.
-                  Limite: 1 liberação a cada 24 h por CPF. Se o cliente não pagar, fica bloqueado até completar o pagamento.
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Notificação WhatsApp */}
-      <div className="mt-6 bg-[#1a1d27] border border-gray-700 rounded-xl p-6">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 bg-green-900/30 rounded-lg flex items-center justify-center">
-              <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 20l1.3-3.9A9 9 0 113.9 18.7L3 20zm9-14a7 7 0 00-5.9 10.7l.3.5-.8 2.3 2.4-.8.5.3A7 7 0 1012 6z"/>
-              </svg>
-            </div>
-            <div>
-              <h2 className="text-base font-semibold text-white">Notificação WhatsApp</h2>
-              <p className="text-xs text-gray-500">Mensagem enviada automaticamente ao liberar acesso via este portal</p>
-            </div>
-          </div>
-          <label className="relative inline-flex items-center cursor-pointer">
-            <input
-              type="checkbox"
-              checked={whatsEnabled}
-              onChange={(e) => setWhatsEnabled(e.target.checked)}
-              className="sr-only peer"
-            />
-            <div className="w-11 h-6 bg-gray-700 peer-checked:bg-green-600 rounded-full peer peer-focus:ring-2 peer-focus:ring-green-500/50 transition-colors"></div>
-            <div className="absolute left-0.5 top-0.5 w-5 h-5 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
-          </label>
-        </div>
-
-        <div className={`space-y-4 ${!whatsEnabled ? "opacity-50 pointer-events-none" : ""}`}>
-          {/* Variaveis */}
-          <div>
-            <p className="text-xs text-gray-400 mb-2">Variáveis disponíveis (clique para inserir no cursor):</p>
-            <div className="flex flex-wrap gap-2">
-              {WHATS_VARS.map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => inserirVariavel(v)}
-                  className="px-2.5 py-1 text-xs font-mono bg-[#0d1117] border border-gray-700 text-green-400 rounded hover:bg-green-900/20 hover:border-green-700 transition-colors cursor-pointer"
-                >
-                  {`{{${v}}}`}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Template */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-gray-400 mb-1.5">Mensagem</label>
-              <textarea
-                ref={whatsTextareaRef}
-                value={whatsTemplate}
-                onChange={(e) => setWhatsTemplate(e.target.value)}
-                rows={10}
-                placeholder="✅ Acesso liberado!&#10;&#10;Olá {{nome}}! Seu plano {{plano}} foi ativado..."
-                className="w-full bg-[#0d1117] border border-gray-700 text-gray-200 text-sm rounded-lg px-3 py-2.5 focus:ring-1 focus:ring-green-500 focus:border-green-500 font-mono resize-none"
-              />
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-medium text-gray-400">Preview (com dados de exemplo)</label>
-                <button
-                  type="button"
-                  onClick={gerarPreviewWhats}
-                  className="text-xs text-green-400 hover:text-green-300 cursor-pointer"
-                >
-                  Atualizar preview
-                </button>
-              </div>
-              <div className="bg-[#0d1117] border border-gray-700 rounded-lg px-3 py-2.5 text-sm text-gray-300 whitespace-pre-wrap min-h-[245px] font-mono">
-                {whatsPreview || <span className="text-gray-600">Clique em "Atualizar preview" para visualizar</span>}
-              </div>
-            </div>
-          </div>
-
-          {/* Teste real */}
-          <div className="border-t border-gray-800 pt-4">
-            <label className="block text-xs font-medium text-gray-400 mb-1.5">Enviar mensagem de teste real</label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="text"
-                value={whatsTesteTel}
-                onChange={(e) => setWhatsTesteTel(e.target.value)}
-                placeholder="(41) 99999-9999"
-                className="flex-1 min-w-[200px] bg-[#0d1117] border border-gray-700 text-gray-300 text-sm rounded-lg px-3 py-2 focus:ring-1 focus:ring-green-500 focus:border-green-500"
-              />
-              <button
-                type="button"
-                onClick={enviarTesteWhats}
-                className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white text-sm rounded-lg font-medium cursor-pointer"
-              >
-                Enviar teste
-              </button>
-            </div>
-            {whatsTesteMsg && (
-              <div className={`mt-2 text-xs ${whatsTesteMsg.ok === true ? "text-green-400" : whatsTesteMsg.ok === false ? "text-red-400" : "text-gray-400"}`}>
-                {whatsTesteMsg.msg}
-              </div>
-            )}
-            <p className="mt-2 text-xs text-gray-500">
-              O teste usa o template atual (ainda não salvo) renderizado com dados fictícios.
-            </p>
-          </div>
-        </div>
+        </section>
       </div>
     </AdminLayout>
   );
