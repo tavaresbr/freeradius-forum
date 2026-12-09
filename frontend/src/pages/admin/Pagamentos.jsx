@@ -298,7 +298,7 @@ export default function Pagamentos() {
                       <td className="px-6 py-4 whitespace-nowrap font-mono text-xs text-gray-400 dado-sensivel">{p.mac || "-"}</td>
                       <td className="px-6 py-4 whitespace-nowrap font-mono text-sm text-gray-400 dado-sensivel">{p.ip || "-"}</td>
                       <td className="px-6 py-4 whitespace-nowrap font-mono text-xs text-gray-400 dado-sensivel">{p.mp_pagamento_id ?? "-"}</td>
-                      <td className="px-6 py-4 whitespace-nowrap font-semibold text-white">
+                      <td className="px-6 py-4 whitespace-nowrap font-mono font-semibold text-white">
                         R$ {(p.valor / 100).toFixed(2)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap">{badgeStatus(p.status)}</td>
