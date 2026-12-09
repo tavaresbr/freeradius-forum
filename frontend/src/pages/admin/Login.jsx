@@ -45,20 +45,21 @@ export default function Login() {
     }
   }
 
-  const inp = 'w-full bg-white border border-gray-300 text-gray-900 rounded-lg px-3 py-3 text-base focus:outline-none focus:border-apex-500 focus:ring-2 focus:ring-apex-200'
+  const inp = 'w-full bg-white border border-gray-300 text-gray-900 rounded-controle px-3 py-3 text-base focus:outline-none focus:border-apex-500 focus:ring-2 focus:ring-apex-100'
   return (
-    <div className="tema-site min-h-screen pt-24 bg-white flex">
+    <div className="tema-site min-h-screen pt-16 bg-nevoa flex">
       <SiteHeader empresa={empresaSlug} />
-      <div className="hidden lg:flex flex-1 flex-col justify-center px-16 bg-gradient-to-br from-apex-50 to-apex-200 text-apex-900">
-        <h1 className="text-4xl font-extrabold leading-tight">Gerencie seu Wi-Fi <span className="text-apex-600">em um só lugar</span></h1>
-        <ul className="mt-6 space-y-3 text-apex-700">
+      <div className="hidden lg:flex flex-1 flex-col justify-center px-16 bg-tinta text-white relative overflow-hidden">
+        <svg aria-hidden="true" className="absolute -right-40 -bottom-40" width="700" height="700" fill="none" stroke="#00A28F"><circle cx="350" cy="350" r="60" opacity=".7"/><circle cx="350" cy="350" r="150" opacity=".45"/><circle cx="350" cy="350" r="250" opacity=".25"/><circle cx="350" cy="350" r="340" opacity=".12"/></svg>
+        <h1 className="relative text-5xl font-bold leading-[1.05] tracking-tight max-w-md">Gerencie seu Wi-Fi em um só lugar.</h1>
+        <ul className="relative mt-8 space-y-3 text-white/75">
           <li>✓ Portal de acesso com PIX e cartão</li>
           <li>✓ LGPD e Marco Civil em dia</li>
           <li>✓ MikroTik, Omada, UniFi e Grandstream</li>
         </ul>
       </div>
       <div className="flex flex-1 items-center justify-center p-4">
-        <form onSubmit={handleLogin} className="bg-white border border-apex-100 p-6 sm:p-8 rounded-2xl shadow-xl shadow-apex-500/10 w-full max-w-sm">
+        <form onSubmit={handleLogin} className="bg-white border border-nevoa-linha p-6 sm:p-8 rounded-painel w-full max-w-sm">
           <div className="mb-6 text-center">
             <h2 className="text-2xl font-bold text-apex-900">Entrar</h2>
             <p className="text-sm text-gray-500 mt-1">Acesse o painel de {nome}</p>
@@ -80,7 +81,7 @@ export default function Login() {
             </div>
           </div>
 
-          <button type="submit" disabled={enviando} className="w-full bg-apex-500 text-white py-3 rounded-lg hover:bg-apex-600 transition-colors duration-200 cursor-pointer font-medium disabled:opacity-60 disabled:cursor-wait">
+          <button type="submit" disabled={enviando} className="w-full bg-ambar text-[#2A1500] py-3 rounded-controle hover:brightness-95 transition-colors duration-200 cursor-pointer font-medium disabled:opacity-60 disabled:cursor-wait">
             {enviando ? 'Entrando...' : 'Entrar'}
           </button>
         </form>

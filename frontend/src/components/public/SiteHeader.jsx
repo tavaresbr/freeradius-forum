@@ -20,7 +20,7 @@ export default function SiteHeader({ empresa = "" }) {
         <nav className="hidden md:flex items-center gap-6 text-sm">
           {LINKS.map(([h, t]) => <Link key={h} to={h} className="hover:text-apex-500">{t}</Link>)}
           <LinkPainel to="/login" className={ativo("/login")}>Entrar</LinkPainel>
-          <LinkPainel to="/registro" className="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg font-semibold">Teste grátis</LinkPainel>
+          <LinkPainel to="/registro" className="bg-ambar hover:brightness-95 text-[#2A1500] px-4 py-2 rounded-lg font-semibold">Teste grátis</LinkPainel>
           <ToggleTema />
         </nav>
         <button className="md:hidden" onClick={() => setMenu(!menu)} aria-label="Menu">{menu ? <X /> : <Menu />}</button>
@@ -29,7 +29,7 @@ export default function SiteHeader({ empresa = "" }) {
         <nav className="md:hidden px-4 pb-4 flex flex-col gap-3 text-sm">
           {LINKS.map(([h, t]) => <Link key={h} to={h} onClick={() => setMenu(false)}>{t}</Link>)}
           <LinkPainel to="/login" onClick={() => setMenu(false)} className={ativo("/login")}>Entrar</LinkPainel>
-          <LinkPainel to="/registro" onClick={() => setMenu(false)} className="text-orange-600 font-semibold">Teste grátis</LinkPainel>
+          <LinkPainel to="/registro" onClick={() => setMenu(false)} className="text-ambar-texto font-semibold">Teste grátis</LinkPainel>
           <ToggleTema className="self-start" />
         </nav>
       )}
