@@ -1,3 +1,5 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -245,3 +247,90 @@ html { -webkit-text-size-adjust: 100%; }
 [data-portal-raio] .rounded-xl { border-radius: calc(var(--portal-raio) * 0.75); }
 [data-portal-raio] .rounded-lg { border-radius: calc(var(--portal-raio) * 0.5); }
 [data-portal-raio] .rounded-md { border-radius: calc(var(--portal-raio) * 0.4); }
+
+
+/* ===== Novo layout "Sinal" (painel): paleta e formas sobre o remapeamento claro ===== */
+body { font-feature-settings: "cv11", "ss03"; }
+[data-theme="claro"] .painel { color: #0F2533; background-color: #EDF2F5; }
+[data-theme="claro"] .painel .bg-\[\#0f111a\],
+[data-theme="claro"] .painel .bg-\[\#0f1117\] { background-color: #EDF2F5; }
+[data-theme="claro"] .painel .border-gray-800 { border-color: #D9E2E8; }
+[data-theme="claro"] .painel .border-gray-700 { border-color: #D9E2E8; }
+[data-theme="claro"] .painel .bg-\[\#252b3b\],
+[data-theme="claro"] .painel .hover\:bg-\[\#252b3b\]:hover { background-color: #E4EBEF; }
+[data-theme="claro"] .painel .hover\:bg-\[\#1f2330\]:hover { background-color: #EDF2F5; }
+[data-theme="claro"] .painel .text-gray-200,
+[data-theme="claro"] .painel .text-gray-300 { color: #3C5565; }
+[data-theme="claro"] .painel .text-gray-400,
+[data-theme="claro"] .painel .text-gray-500,
+[data-theme="claro"] .painel .text-gray-600 { color: #5E7584; }
+[data-theme="claro"] .painel .text-blue-300,
+[data-theme="claro"] .painel .text-blue-400 { color: #0845A8; }
+[data-theme="claro"] .painel .text-green-400,
+[data-theme="claro"] .painel .text-emerald-400 { color: #006B5E; }
+[data-theme="claro"] .painel .text-red-300,
+[data-theme="claro"] .painel .text-red-400 { color: #8F1F1A; }
+[data-theme="claro"] .painel .bg-green-900\/30,
+[data-theme="claro"] .painel .bg-emerald-900\/30 { background-color: #DDF5F1; }
+[data-theme="claro"] .painel .bg-red-900\/30,
+[data-theme="claro"] .painel .bg-red-900\/20,
+[data-theme="claro"] .painel .bg-red-600\/20 { background-color: #FCE3E1; }
+[data-theme="claro"] .painel .bg-blue-900\/30,
+[data-theme="claro"] .painel .bg-blue-900\/20,
+[data-theme="claro"] .painel .bg-blue-900\/10 { background-color: #E4EEFF; }
+[data-theme="claro"] .painel .bg-yellow-900\/30,
+[data-theme="claro"] .painel .bg-yellow-900\/20,
+[data-theme="claro"] .painel .bg-yellow-600\/20,
+[data-theme="claro"] .painel .bg-yellow-600\/30 { background-color: #FFEBD6; }
+[data-theme="claro"] .painel .text-yellow-200,
+[data-theme="claro"] .painel .text-yellow-300,
+[data-theme="claro"] .painel .text-yellow-400,
+[data-theme="claro"] .painel .text-yellow-500 { color: #8A4300; }
+[data-theme="claro"] .painel .border-yellow-700\/50,
+[data-theme="claro"] .painel .border-yellow-800\/50,
+[data-theme="claro"] .painel .border-yellow-800\/30 { border-color: #FFC58A; }
+/* texto "branco" sobre fundo remapeado vira tinta */
+[data-theme="claro"] .painel .text-white:not([class*="bg-"]) { color: #0F2533; }
+/* formas: 18 painel, 10 controle */
+[data-theme="claro"] .painel .rounded-xl { border-radius: 18px; }
+[data-theme="claro"] .painel .rounded-lg { border-radius: 10px; }
+[data-theme="claro"] .painel input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+[data-theme="claro"] .painel select,
+[data-theme="claro"] .painel textarea { border-radius: 10px; border-color: #D9E2E8; }
+[data-theme="claro"] .painel input:focus,
+[data-theme="claro"] .painel select:focus,
+[data-theme="claro"] .painel textarea:focus { outline: none; border-color: #0B6BFF; box-shadow: 0 0 0 3px #E4EEFF; }
+/* acao principal = ambar */
+[data-theme="claro"] .painel button.bg-blue-600,
+[data-theme="claro"] .painel a.bg-blue-600,
+[data-theme="claro"] .painel button.bg-green-600:not(.rounded-full),
+[data-theme="claro"] .painel a.bg-green-600:not(.rounded-full) { background-color: #FF8A1F; color: #2A1500; font-weight: 600; }
+[data-theme="claro"] .painel button.bg-blue-600:hover,
+[data-theme="claro"] .painel a.bg-blue-600:hover,
+[data-theme="claro"] .painel button.bg-green-600:not(.rounded-full):hover { background-color: #F07A0C; }
+/* tabelas: cabecalho discreto, numeros alinhados */
+.painel table { font-variant-numeric: tabular-nums; }
+[data-theme="claro"] .painel thead th { color: #7A8E9B; font-weight: 600; text-transform: none; letter-spacing: 0; font-size: .75rem; }
+.painel h1, .painel h2 { letter-spacing: -.02em; }
+.painel .font-mono, .painel code { font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace; }
+
+/* ===== Menu lateral escuro (tinta) ===== */
+.menu-sinal { background: #0F2533; border-color: #0F2533; color: #C5D3DC; }
+.menu-sinal .text-apex-900, .menu-sinal .text-gray-700 { color: #fff; }
+.menu-sinal .text-gray-500, .menu-sinal .text-gray-600 { color: #9FB4C2; }
+.menu-sinal a:hover, .menu-sinal nav button:hover { background-color: #19364A; color: #fff; }
+.menu-sinal a.item-ativo, .menu-sinal button.item-ativo { background-color: #fff; color: #0F2533; font-weight: 600; }
+.menu-sinal a.item-ativo svg, .menu-sinal button.item-ativo svg { color: #0F2533; }
+.menu-sinal .borda-menu { border-color: #23394A; }
+.menu-sinal select { background: #19364A; border-color: #23394A; color: #fff; }
+.menu-sinal .selo-papel { background: #19364A; color: #9FB4C2; }
+[data-theme="claro"] .painel .menu-sinal .text-white,
+[data-theme="claro"] .painel .menu-sinal .text-apex-900 { color: #fff; }
+
+/* o menu escuro vence os remapeamentos claros do painel */
+.painel .menu-sinal .text-white, .painel .menu-sinal .text-apex-900, .painel .menu-sinal .text-gray-700 { color: #fff !important; }
+.painel .menu-sinal .text-gray-500, .painel .menu-sinal .text-gray-600, .painel .menu-sinal svg { color: #9FB4C2 !important; }
+.painel .menu-sinal a.item-ativo, .painel .menu-sinal a.item-ativo .text-tinta, .painel .menu-sinal a.item-ativo svg { color: #0F2533 !important; }
+.painel .menu-sinal a:hover:not(.item-ativo) { color: #fff !important; }
+.painel .menu-sinal a:hover:not(.item-ativo) span, .painel .menu-sinal nav button:hover span, .painel .menu-sinal nav button:hover svg { color: #fff !important; }
+[data-theme="claro"] .painel :is(h1,h2,h3,h4).text-white:not(.menu-sinal *) { color: #0F2533 !important; }
