@@ -444,14 +444,14 @@ export default function Leads({ embutido = false }) {
             <button
               key={tab.key}
               onClick={() => mudarStatus(tab.key)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+              className={`px-4 py-1.5 rounded-full text-sm font-semibold transition-colors cursor-pointer ${
                 statusFilter === tab.key
-                  ? "bg-blue-900/30 text-blue-400 border border-blue-800/50"
-                  : "bg-[#1a1d27] text-gray-400 border border-gray-800 hover:bg-[#252b3b]"
+                  ? "bg-tinta text-white border border-tinta"
+                  : "bg-white text-gray-500 border border-nevoa-linha hover:bg-nevoa"
               }`}
             >
               {tab.label}
-              {resumo && <span className="ml-1.5 opacity-70">({tab.key === "todos" ? resumo.total : resumo.por_status[tab.key] ?? 0})</span>}
+              {resumo && <span className="ml-1.5 opacity-70 font-mono text-xs">({tab.key === "todos" ? resumo.total : resumo.por_status[tab.key] ?? 0})</span>}
             </button>
           ))}
         </div>
@@ -464,7 +464,7 @@ export default function Leads({ embutido = false }) {
             placeholder="Buscar por nome, email, CPF, telefone ou ID..."
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            className="w-full sm:w-96 px-4 py-2 pl-10 bg-[#1a1d27] border border-gray-800 rounded-lg text-gray-300 placeholder-gray-600 focus:outline-none focus:border-blue-800 text-sm"
+            className="w-full sm:w-[28rem] px-4 py-2.5 pl-10 bg-[#1a1d27] border border-gray-800 rounded-controle text-gray-300 placeholder-gray-600 focus:outline-none text-sm"
           />
           <svg
             className="absolute left-3 top-2.5 w-4 h-4 text-gray-600"
@@ -633,8 +633,8 @@ export default function Leads({ embutido = false }) {
                         )}
                       </td>
                       <td className="px-4 py-3 text-gray-400 dado-sensivel">{lead.email || "-"}</td>
-                      <td className="px-4 py-3 text-gray-400 hidden md:table-cell whitespace-nowrap dado-sensivel">{telefoneLista(lead.telefone)}</td>
-                      <td className="px-4 py-3 text-gray-400 hidden lg:table-cell dado-sensivel">{doc(lead)}</td>
+                      <td className="px-4 py-3 text-gray-400 hidden md:table-cell whitespace-nowrap font-mono text-[13px] dado-sensivel">{telefoneLista(lead.telefone)}</td>
+                      <td className="px-4 py-3 text-gray-400 hidden lg:table-cell whitespace-nowrap font-mono text-[13px] dado-sensivel">{doc(lead)}</td>
                       <td className="px-4 py-3 text-gray-400 hidden xl:table-cell">
                         {lead.cidade ? `${lead.cidade}${lead.uf ? `/${lead.uf}` : ""}` : "-"}
                       </td>
@@ -654,7 +654,7 @@ export default function Leads({ embutido = false }) {
                       <td className="px-4 py-3 text-gray-400 hidden md:table-cell capitalize">
                         {rotuloOrigem(lead.sistema_origem || lead.origem)}
                       </td>
-                      <td className="px-4 py-3 text-gray-500 text-xs hidden lg:table-cell">{formatDate(lead.criado_em)}</td>
+                      <td className="px-4 py-3 text-gray-500 text-xs font-mono hidden lg:table-cell">{formatDate(lead.criado_em)}</td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         <button
                           onClick={() => abrirEdicao(lead)}
