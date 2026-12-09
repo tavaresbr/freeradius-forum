@@ -166,8 +166,8 @@ export default function Campanhas() {
                       onClick={() => handleToggleAtivo(c)}
                       className={`text-xs px-2 py-1 rounded-full cursor-pointer ${
                         c.ativo
-                          ? "bg-blue-600 text-white"
-                          : "bg-gray-800 text-gray-400"
+                          ? "bg-aovivo-bg text-aovivo-texto font-semibold"
+                          : "bg-nevoa text-gray-500 font-semibold"
                       }`}
                       title="Clique para alternar"
                     >
