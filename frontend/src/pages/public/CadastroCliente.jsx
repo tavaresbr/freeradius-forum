@@ -125,7 +125,7 @@ export default function CadastroCliente() {
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
 
   return (
-    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'bg-gradient-to-br from-blue-800 via-indigo-900 to-blue-950' : ''}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
+    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? 'portal-fundo-sinal' : ''}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       <div className="w-full max-w-md">
         <div className="text-center mb-8 animate-fade-in">
           {cfg.logo_url ? (
@@ -253,7 +253,7 @@ export default function CadastroCliente() {
 
             {mostrarResto && (
             <button type="submit" disabled={enviando}
-              className={`w-full text-white py-3.5 rounded-lg font-semibold shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 ${!btnStyle ? 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700' : 'hover:opacity-90'}`}
+              className={`w-full text-white py-3.5 rounded-lg font-semibold shadow-lg hover:shadow-xl transform hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-center gap-2 disabled:opacity-50 ${!btnStyle ? 'portal-btn-sinal' : 'hover:opacity-90'}`}
               style={btnStyle}>
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
