@@ -353,3 +353,12 @@ body { font-feature-settings: "cv11", "ss03"; }
 
 /* aba ativa do hub (borda sinal) e selo de nao lidas */
 [data-theme="claro"] .painel .border-sinal { border-color: #0B6BFF; }
+[data-theme="claro"] .painel .divide-gray-800 > :not([hidden]) ~ :not([hidden]),
+[data-theme="claro"] .painel .divide-gray-700 > :not([hidden]) ~ :not([hidden]) { border-color: #EDF1F4; }
+[data-theme="claro"] .painel .border-gray-900, [data-theme="claro"] .painel .border-gray-600 { border-color: #D9E2E8; }
+/* acoes destrutivas: botao vermelho solido vira suave (confirmacao continua no clique) */
+[data-theme="claro"] .painel button.bg-red-500:not(.rounded-full),
+[data-theme="claro"] .painel button.bg-red-600:not(.rounded-full),
+[data-theme="claro"] .painel a.bg-red-600:not(.rounded-full) { background-color: #FCE3E1; color: #8F1F1A !important; font-weight: 600; }
+[data-theme="claro"] .painel button.bg-red-500:not(.rounded-full):hover,
+[data-theme="claro"] .painel button.bg-red-600:not(.rounded-full):hover { background-color: #F7CBC7; }
