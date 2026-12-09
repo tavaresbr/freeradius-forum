@@ -97,32 +97,49 @@ export default function ApexHome() {
     <div className="tema-site min-h-screen bg-white text-gray-800">
       <SiteHeader />
 
-      <section id="topo" className="pt-32 pb-20 lg:pt-40 lg:pb-28 px-4 bg-gradient-to-br from-apex-50 via-white to-apex-100 text-apex-900">
-        <div className="max-w-6xl mx-auto grid md:grid-cols-2 gap-12 items-center">
+      <section id="topo" className="relative overflow-hidden pt-32 pb-20 lg:pt-40 lg:pb-28 px-4 bg-white text-apex-900">
+        <svg aria-hidden="true" className="pointer-events-none absolute -right-48 top-10 hidden md:block" width="900" height="900" fill="none" stroke="#0B6BFF">
+          <circle cx="450" cy="450" r="120" opacity=".18" /><circle cx="450" cy="450" r="220" opacity=".13" /><circle cx="450" cy="450" r="330" opacity=".09" /><circle cx="450" cy="450" r="440" opacity=".06" />
+        </svg>
+        <div className="relative max-w-6xl mx-auto grid md:grid-cols-2 gap-12 items-center">
           <div className="text-center md:text-left">
-            <span className="inline-block text-xs font-semibold bg-apex-100 text-apex-700 px-3 py-1 rounded-full">7 dias grátis, sem cartão</span>
-            <h1 className="mt-4 text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-extrabold leading-tight text-balance md:text-wrap">
-              Wi&#8209;Fi Hotspot que <span className="text-apex-500">vende e cadastra</span> por você
+            <span className="inline-flex items-center gap-2 text-xs font-semibold bg-aovivo-bg text-aovivo-texto px-3 py-1 rounded-full"><i className="w-1.5 h-1.5 rounded-full bg-aovivo" />7 dias grátis, sem cartão</span>
+            <h1 className="mt-5 text-4xl sm:text-5xl lg:text-7xl font-bold leading-[1.02] tracking-tight text-balance md:text-wrap">
+              O Wi&#8209;Fi do seu cliente vira venda e cadastro.
             </h1>
-            <p className="mt-5 text-lg text-gray-600 max-w-xl mx-auto md:mx-0">
-              Captive portal, pagamentos por PIX e cartão, LGPD e Marco Civil em um só sistema para provedores e estabelecimentos.
+            <p className="mt-6 text-lg text-apex-900/70 max-w-xl mx-auto md:mx-0">
+              Portal de acesso com PIX e cartão, consentimento LGPD e registro de conexão do Marco Civil. Funciona com MikroTik, Omada, UniFi, Grandstream e Intelbras.
             </p>
             <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center md:justify-start">
-              <LinkPainel to="/registro" className="bg-orange-500 hover:bg-orange-600 text-white px-8 py-3 rounded-lg font-semibold shadow-lg shadow-orange-500/20">Começar teste grátis</LinkPainel>
-              <a href={`https://wa.me/${WHATSAPP}`} rel="noopener" className="border border-apex-500 text-apex-700 hover:bg-apex-50 px-8 py-3 rounded-lg font-semibold inline-flex items-center justify-center gap-2">
+              <LinkPainel to="/registro" className="bg-ambar hover:brightness-95 text-[#2A1500] px-8 py-3.5 rounded-controle font-semibold">Começar teste grátis</LinkPainel>
+              <a href={`https://wa.me/${WHATSAPP}`} rel="noopener" className="border border-nevoa-linha bg-white text-apex-900 hover:bg-apex-50 px-8 py-3.5 rounded-controle font-semibold inline-flex items-center justify-center gap-2">
                 <MessageCircle size={18} /> Falar com a equipe
               </a>
             </div>
+            <dl className="mt-12 flex gap-10 justify-center md:justify-start">
+              {[["PIX", "cai na hora"], ["5", "marcas de equipamento"], ["1 ano", "de logs guardados"]].map(([n, l]) => (
+                <div key={l}><dt className="font-mono text-2xl font-bold">{n}</dt><dd className="text-sm text-apex-900/60">{l}</dd></div>
+              ))}
+            </dl>
           </div>
-          <div className="bg-white rounded-3xl shadow-2xl shadow-apex-500/20 border border-apex-100 p-6 max-w-sm mx-auto w-full">
-            <div className="flex items-center gap-2 text-apex-700 font-semibold"><Wifi size={20} /> Portal Wi-Fi</div>
-            <p className="mt-3 text-sm text-gray-500">Escolha seu acesso</p>
-            {[["1 hora", "R$ 2,00"], ["1 dia", "R$ 5,00"], ["7 dias", "R$ 15,00"]].map(([t, v]) => (
-              <div key={t} className="mt-3 flex items-center justify-between rounded-xl border border-apex-100 bg-apex-50 px-4 py-3">
-                <span className="font-medium text-apex-900">{t}</span><span className="font-bold text-apex-600">{v}</span>
+          <div className="relative mx-auto w-[290px] rotate-[3deg]">
+            <div className="rounded-[40px] bg-tinta p-3">
+              <div className="rounded-[30px] bg-nevoa p-5 pb-6">
+                <p className="text-xl font-bold tracking-tight">{nome}</p>
+                <p className="text-sm text-tinta-mute">Escolha seu acesso</p>
+                {[["1 hora", "R$ 2,00"], ["1 dia", "R$ 5,00"], ["7 dias", "R$ 15,00"]].map(([t, v], i) => (
+                  <div key={t} className={`mt-3 flex items-center justify-between rounded-2xl bg-white px-4 py-3 ${i === 1 ? "border-2 border-sinal" : "border border-nevoa-linha"}`}>
+                    <span className="font-semibold">{t}</span><span className="font-mono font-bold">{v}</span>
+                  </div>
+                ))}
+                <div className="mt-5 text-center bg-ambar text-[#2A1500] rounded-controle py-3 font-semibold">Pagar com PIX</div>
+                <p className="mt-3 text-center text-xs text-tinta-mute">ou entre grátis por 1 hora</p>
               </div>
-            ))}
-            <div className="mt-4 text-center bg-apex-500 text-white rounded-xl py-3 font-semibold">Pagar com PIX</div>
+            </div>
+            <div className="absolute -bottom-4 -right-10 flex items-center gap-3 rounded-2xl border border-nevoa-linha bg-white px-4 py-3 shadow-sm">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-aovivo-bg px-2.5 py-1 text-xs font-semibold text-aovivo-texto"><i className="w-1.5 h-1.5 rounded-full bg-aovivo" />Pago</span>
+              <div className="text-sm"><b>R$ 5,00 · 1 dia</b><div className="font-mono text-xs text-tinta-mute">PIX aprovado agora</div></div>
+            </div>
           </div>
         </div>
       </section>

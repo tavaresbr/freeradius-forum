@@ -22,8 +22,8 @@ export default {
         ambar: { DEFAULT: '#FF8A1F', bg: '#FFEBD6', texto: '#8A4300' },
         alerta: { DEFAULT: '#D9423B', bg: '#FCE3E1', texto: '#8F1F1A' },
         apex: {
-          50: "#f0f9ff", 100: "#e0f2fe", 200: "#bae6fd", 400: "#38bdf8",
-          500: "#0ea5e9", 600: "#0284c7", 700: "#0369a1", 900: "#0c4a6e",
+          50: "#F2F6F9", 100: "#E1E9EE", 200: "#C9D6DE", 400: "#5B9BFF",
+          500: "#0B6BFF", 600: "#0A59D6", 700: "#0845A8", 900: "#0F2533",
         },
       },
     },

@@ -192,7 +192,7 @@ export default function Registro() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full bg-apex-500 text-white py-2 rounded-lg hover:bg-apex-600 transition-colors duration-200 cursor-pointer font-medium disabled:opacity-50"
+          className="w-full bg-ambar text-[#2A1500] py-2.5 rounded-controle hover:brightness-95 transition-colors duration-200 cursor-pointer font-medium disabled:opacity-50"
         >
           {loading ? "Cadastrando..." : "Cadastrar Empresa"}
         </button>
