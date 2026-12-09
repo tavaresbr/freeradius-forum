@@ -349,4 +349,7 @@ body { font-feature-settings: "cv11", "ss03"; }
 [data-theme="claro"] .painel tbody tr:hover { background-color: #F5F8FA; }
 [data-theme="claro"] .painel tbody tr.hover\:bg-\[\#151821\]:hover { background-color: #F5F8FA; }
 [data-theme="claro"] .painel span.rounded-full:is(.bg-green-600,.bg-green-500,.bg-red-600,.bg-red-500,.bg-yellow-600,.bg-yellow-500,.bg-orange-500,.bg-blue-600,.bg-blue-500):not(.min-w-\[20px\]) { display: inline-flex; align-items: center; white-space: nowrap; }
-[data-theme="claro"] .painel .bg-tinta.text-white, [data-theme="claro"] .painel .bg-tinta .text-white { color: #fff !important; }
+[data-theme="claro"] .painel .bg-tinta.text-white, [data-theme="claro"] .painel .bg-tinta .text-white, [data-theme="claro"] .painel .bg-sinal.text-white, [data-theme="claro"] .painel .bg-sinal .text-white { color: #fff !important; }
+
+/* aba ativa do hub (borda sinal) e selo de nao lidas */
+[data-theme="claro"] .painel .border-sinal { border-color: #0B6BFF; }
