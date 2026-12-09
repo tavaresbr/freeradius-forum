@@ -180,7 +180,7 @@ export default function PlanosCliente() {
             {/* Botão de Ação */}
             <button
               onClick={() => navigate(`/pagamento/${plano.id}?mac=${encodeURIComponent(mac || "")}&ip=${encodeURIComponent(ip || "")}&mikrotik_id=${encodeURIComponent(mikrotikId || '')}&empresa_id=${encodeURIComponent(empresaId || '')}&cliente_id=${encodeURIComponent(clienteId ?? "")}${portalId ? `&portal_id=${encodeURIComponent(portalId)}` : ''}${cupomUrl ? `&cupom=${encodeURIComponent(cupomUrl)}` : ''}`)}
-              className={`w-full text-white font-semibold py-3.5 rounded-xl shadow-md hover:shadow-lg transform hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-center gap-2 ${!btnStyle ? 'bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800' : 'hover:opacity-90'}`}
+              className={`w-full text-white font-semibold py-3.5 rounded-xl shadow-md hover:shadow-lg transform hover:-translate-y-0.5 transition-all duration-200 flex items-center justify-center gap-2 ${!btnStyle ? 'portal-btn-sinal' : 'hover:opacity-90'}`}
               style={btnStyle}
             >
               <span>{cfg.texto_botao || 'Escolher este Plano'}</span>

@@ -374,3 +374,14 @@ body { font-feature-settings: "cv11", "ss03"; }
 [data-theme="claro"] .painel .bg-blue-600\/10 { background-color: #E4EEFF; }
 [data-theme="claro"] .painel .border-green-500\/30 { border-color: #9BDCD2; }
 [data-theme="claro"] .painel .border-blue-500\/30 { border-color: #A8C8FF; }
+
+/* ===== Sinal: padrao dos portais do cliente final (so quando o portal nao tem cor propria) ===== */
+.portal-fundo-sinal {
+  background-color: #0F2533;
+  background-image:
+    radial-gradient(circle at 85% 8%, rgba(11,107,255,.22) 0, rgba(11,107,255,0) 38%),
+    radial-gradient(circle at 10% 100%, rgba(0,162,143,.18) 0, rgba(0,162,143,0) 40%);
+}
+.portal-btn-sinal { background-color: #FF8A1F; color: #2A1500 !important; }
+.portal-btn-sinal:hover:not(:disabled) { background-color: #FF9D45; }
+.portal-btn-sinal svg { color: #2A1500; }

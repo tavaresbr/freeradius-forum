@@ -59,7 +59,7 @@ export default function Voucher() {
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
 
   return (
-    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? "bg-gradient-to-br from-indigo-800 via-purple-900 to-slate-950" : ""}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
+    <div className={`min-h-screen flex items-center justify-center text-white px-4 py-8 ${!bgStyle ? "portal-fundo-sinal" : ""}`} {...atributosPortal(cfg)} style={estiloPortal(cfg, bgStyle)}>
       <div className="w-full max-w-md">
         <div className="text-center mb-8">
           {cfg.logo_url && <img src={cfg.logo_url} alt="Logo" className="max-h-16 mx-auto mb-4" />}
@@ -93,7 +93,7 @@ export default function Voucher() {
               type="submit"
               disabled={enviando}
               style={btnStyle}
-              className="w-full bg-indigo-600 text-white font-semibold py-3 rounded-lg hover:opacity-90 disabled:opacity-50"
+              className={`w-full ${!btnStyle ? "portal-btn-sinal" : "text-white"} font-semibold py-3 rounded-lg hover:opacity-90 disabled:opacity-50`}
             >
               {enviando ? "Validando..." : cfg.texto_botao || "Conectar à Internet"}
             </button>
