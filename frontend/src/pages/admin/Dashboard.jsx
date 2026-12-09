@@ -40,7 +40,7 @@ export default function Dashboard() {
       {podePeer && (
         <button
           onClick={() => setShowPeer(true)}
-          className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-green-600 text-white text-sm font-semibold shadow-lg shadow-green-900/40 hover:bg-green-500 transition-colors"
+          className="flex items-center gap-2 px-5 py-2.5 rounded-controle border border-nevoa-linha bg-white text-sm font-semibold hover:bg-nevoa transition-colors"
         >
           <span className="text-lg leading-none">+</span> Adicionar Peer
         </button>
@@ -48,7 +48,7 @@ export default function Dashboard() {
       {podeEquipamento && (
         <button
           onClick={abrirWizard}
-          className="bg-blue-600 hover:bg-blue-500 text-white px-5 py-2.5 rounded-lg text-sm font-semibold shadow transition-colors"
+          className="bg-ambar hover:brightness-95 text-[#2A1500] px-5 py-2.5 rounded-controle text-sm font-semibold transition-colors"
         >
           + Adicionar Equipamento
         </button>
@@ -168,57 +168,72 @@ export default function Dashboard() {
         </div>
       ) : (
         <>
-          {hoje && (hoje.vendas || hoje.conexoes || hoje.whatsapp) && (
-            <section className="mb-6" aria-label="Hoje">
-              <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-2">Hoje</h2>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                {hoje.vendas && <div className="bg-[#1a1d27] border border-gray-800 rounded-xl p-3 sm:p-4"><p className="text-xs text-gray-500">Vendas aprovadas</p><p className="text-2xl font-bold text-white">{hoje.vendas.aprovadas}</p><p className="text-xs text-gray-500">{(hoje.vendas.valor / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</p></div>}
-                {hoje.conexoes && <div className="bg-[#1a1d27] border border-gray-800 rounded-xl p-3 sm:p-4"><p className="text-xs text-gray-500">Conectados agora</p><p className="text-2xl font-bold text-white">{hoje.conexoes.abertas}</p><p className="text-xs text-gray-500">{hoje.conexoes.novas_hoje} conexões novas hoje</p></div>}
-                {hoje.whatsapp && <div className="bg-[#1a1d27] border border-gray-800 rounded-xl p-3 sm:p-4"><p className="text-xs text-gray-500">WhatsApp: conversas abertas</p><p className="text-2xl font-bold text-white">{hoje.whatsapp.abertas}</p><p className="text-xs text-gray-500">{hoje.whatsapp.nao_lidas} mensagens não lidas</p></div>}
-                {hoje.whatsapp && <div className="bg-[#1a1d27] border border-gray-800 rounded-xl p-3 sm:p-4"><p className="text-xs text-gray-500">WhatsApp hoje</p><p className="text-2xl font-bold text-white">{hoje.whatsapp.recebidas_hoje}<span className="text-base text-gray-500"> / {hoje.whatsapp.enviadas_hoje}</span></p><p className="text-xs text-gray-500">recebidas / enviadas</p></div>}
-              </div>
-            </section>
+          {dados.mikrotiks.total > dados.mikrotiks.online && (
+            <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-painel border border-[#F3C2BE] bg-alerta-bg px-5 py-3 text-alerta-texto">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/70 px-2.5 py-1 text-xs font-semibold"><i className="h-1.5 w-1.5 rounded-full bg-alerta" />Offline</span>
+              <span><b>{dados.mikrotiks.total - dados.mikrotiks.online} equipamento(s)</b> sem resposta.</span>
+              <Link to={`${basePath}/mikrotiks`} className="ml-auto font-semibold underline">Ver equipamentos</Link>
+            </div>
           )}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
-            {cards.map((card, i) => (
-              <div key={i} className={`bg-[#1a1d27] rounded-xl p-3 sm:p-5 border ${card.border} hover:border-gray-700 transition-all duration-200`}>
-                <div className="flex items-start justify-between gap-2 mb-3 sm:mb-4">
-                  <p className="text-[10px] min-[360px]:text-[11px] sm:text-xs font-semibold text-gray-500 uppercase tracking-wide min-w-0 break-words">{card.title}</p>
-                  <div className={`${card.bg} ${card.color} p-1 sm:p-2 rounded-lg shrink-0 [&>svg]:w-4 [&>svg]:h-4 sm:[&>svg]:w-6 sm:[&>svg]:h-6`}>
-                    {card.icon}
-                  </div>
-                </div>
-                <p className="text-2xl sm:text-3xl font-bold text-white">{card.value}</p>
-              </div>
-            ))}
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-4">
+            <div className="relative col-span-2 lg:col-span-1 overflow-hidden rounded-painel bg-tinta p-5" style={{ color: "#fff" }}>
+              <p className="text-sm font-semibold" style={{ color: "#8FB1C4" }}>Conectados agora</p>
+              <p className="mt-1 font-mono text-5xl font-bold tracking-tight" style={{ color: "#fff" }}>{(hoje?.conexoes ? hoje.conexoes.abertas : dados.radius.total_usuarios).toLocaleString("pt-BR")}</p>
+              <p className="mt-1 text-sm font-semibold" style={{ color: "#7FE0D2" }}>{hoje?.conexoes ? `${hoje.conexoes.novas_hoje} conexões novas hoje` : "usuários Radius cadastrados"}</p>
+              <svg aria-hidden="true" className="absolute -right-8 -bottom-16" width="200" height="200" fill="none" stroke="#00A28F" strokeWidth="2"><circle cx="100" cy="100" r="26" /><circle cx="100" cy="100" r="58" opacity=".6" /><circle cx="100" cy="100" r="90" opacity=".3" /><circle cx="100" cy="100" r="5" fill="#00A28F" /></svg>
+            </div>
+            <div className="rounded-painel border border-nevoa-linha bg-white p-5">
+              <p className="text-sm font-semibold text-gray-500">{hoje?.vendas ? "Vendas hoje" : "Pagamentos (24h)"}</p>
+              <p className="mt-1 font-mono text-3xl font-bold tracking-tight">{hoje?.vendas ? (hoje.vendas.valor / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }) : dados.pagamentos.ultimas_24h}</p>
+              <p className="mt-1 text-sm text-gray-500">{hoje?.vendas ? `${hoje.vendas.aprovadas} pagamentos aprovados` : `${dados.pagamentos.total} no total`}</p>
+            </div>
+            <div className="rounded-painel border border-nevoa-linha bg-white p-5">
+              <p className="text-sm font-semibold text-gray-500">Usuários Radius</p>
+              <p className="mt-1 font-mono text-3xl font-bold tracking-tight">{Number(dados.radius.total_usuarios).toLocaleString("pt-BR")}</p>
+              <p className="mt-1 text-sm text-gray-500">{dados.pagamentos.total} pagamentos no total</p>
+            </div>
+            <div className="rounded-painel border border-nevoa-linha bg-white p-5">
+              <p className="text-sm font-semibold text-gray-500">Equipamentos online</p>
+              <p className="mt-1 font-mono text-3xl font-bold tracking-tight">{dados.mikrotiks.online}<span className="text-xl text-gray-500">/{dados.mikrotiks.total}</span></p>
+              <p className="mt-2">
+                {dados.mikrotiks.total > dados.mikrotiks.online
+                  ? <span className="inline-flex items-center gap-1.5 rounded-full bg-alerta-bg px-2.5 py-1 text-xs font-semibold text-alerta-texto"><i className="h-1.5 w-1.5 rounded-full bg-alerta" />{dados.mikrotiks.total - dados.mikrotiks.online} offline</span>
+                  : <span className="inline-flex items-center gap-1.5 rounded-full bg-aovivo-bg px-2.5 py-1 text-xs font-semibold text-aovivo-texto"><i className="h-1.5 w-1.5 rounded-full bg-aovivo" />Todos online</span>}
+              </p>
+            </div>
           </div>
 
+          {hoje?.whatsapp && (
+            <div className="mb-4 grid grid-cols-2 gap-3 sm:gap-4">
+              <Link to={`${basePath}/atendimento`} className="rounded-painel border border-nevoa-linha bg-white p-5 hover:border-sinal transition-colors">
+                <p className="text-sm font-semibold text-gray-500">WhatsApp: conversas abertas</p>
+                <p className="mt-1 font-mono text-3xl font-bold tracking-tight">{hoje.whatsapp.abertas}</p>
+                <p className="mt-1 text-sm text-gray-500">{hoje.whatsapp.nao_lidas} mensagens não lidas</p>
+              </Link>
+              <div className="rounded-painel border border-nevoa-linha bg-white p-5">
+                <p className="text-sm font-semibold text-gray-500">WhatsApp hoje</p>
+                <p className="mt-1 font-mono text-3xl font-bold tracking-tight">{hoje.whatsapp.recebidas_hoje}<span className="text-xl text-gray-500"> / {hoje.whatsapp.enviadas_hoje}</span></p>
+                <p className="mt-1 text-sm text-gray-500">recebidas / enviadas</p>
+              </div>
+            </div>
+          )}
+
           {dados?.sessoes && (
-            <div>
-              <div className="flex items-center gap-3 mb-4">
-                <svg className="w-5 h-5 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
-                <h2 className="text-lg font-semibold text-white">Sessões Ativas por Mikrotik</h2>
-              </div>
-              <div className="bg-[#1a1d27] rounded-xl border border-gray-800 overflow-hidden">
-                <table data-sem-cartoes className="w-full text-sm">
-                  <thead className="bg-[#151821]">
-                    <tr>
-                      <th className="px-4 sm:px-6 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wide">Mikrotik</th>
-                      <th className="px-4 sm:px-6 py-3 text-right text-xs font-semibold text-gray-500 uppercase tracking-wide">Conectados</th>
+            <div className="rounded-painel border border-nevoa-linha bg-white p-5">
+              <h2 className="text-lg font-semibold mb-2">Conectados por equipamento</h2>
+              <table data-sem-cartoes className="w-full text-sm">
+                <tbody>
+                  {dados.sessoes.map((s, i) => (
+                    <tr key={i} className="border-t border-nevoa-linha first:border-0">
+                      <td className="py-3 break-words"><span className="font-medium dado-sensivel">{s.nome}</span></td>
+                      <td className="py-3 text-right">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono text-xs font-semibold ${Number(s.conectados) > 0 ? "bg-aovivo-bg text-aovivo-texto" : "bg-nevoa text-gray-500"}`}>{s.conectados}</span>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-800">
-                    {dados.sessoes.map((s, i) => (
-                      <tr key={i} className="hover:bg-[#252b3b] transition-colors">
-                        <td className="px-4 sm:px-6 py-3 text-gray-300 break-words"><span className="dado-sensivel">{s.nome}</span></td>
-                        <td className="px-4 sm:px-6 py-3 text-right">
-                          <span className="px-2 py-1 bg-blue-900/30 text-blue-400 text-xs font-semibold rounded">{s.conectados}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </>
