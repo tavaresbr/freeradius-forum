@@ -362,3 +362,15 @@ body { font-feature-settings: "cv11", "ss03"; }
 [data-theme="claro"] .painel a.bg-red-600:not(.rounded-full) { background-color: #FCE3E1; color: #8F1F1A !important; font-weight: 600; }
 [data-theme="claro"] .painel button.bg-red-500:not(.rounded-full):hover,
 [data-theme="claro"] .painel button.bg-red-600:not(.rounded-full):hover { background-color: #F7CBC7; }
+
+/* ===== Super admin / configuracoes: botoes translucidos e roxos no padrao Sinal ===== */
+[data-theme="claro"] .painel button.bg-blue-600\/20,
+[data-theme="claro"] .painel a.bg-blue-600\/20 { background-color: #E4EEFF; color: #0845A8 !important; font-weight: 600; }
+[data-theme="claro"] .painel button.bg-blue-600\/20:hover { background-color: #D3E3FF; }
+[data-theme="claro"] .painel button.bg-green-600\/20 { background-color: #DDF5F1; color: #006B5E !important; font-weight: 600; }
+[data-theme="claro"] .painel button.bg-purple-600,
+[data-theme="claro"] .painel a.bg-purple-600 { background-color: #0F2533; color: #fff !important; font-weight: 600; }
+[data-theme="claro"] .painel .bg-green-600\/10 { background-color: #DDF5F1; }
+[data-theme="claro"] .painel .bg-blue-600\/10 { background-color: #E4EEFF; }
+[data-theme="claro"] .painel .border-green-500\/30 { border-color: #9BDCD2; }
+[data-theme="claro"] .painel .border-blue-500\/30 { border-color: #A8C8FF; }
