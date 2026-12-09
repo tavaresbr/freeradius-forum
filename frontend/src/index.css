@@ -334,3 +334,18 @@ body { font-feature-settings: "cv11", "ss03"; }
 .painel .menu-sinal a:hover:not(.item-ativo) { color: #fff !important; }
 .painel .menu-sinal a:hover:not(.item-ativo) span, .painel .menu-sinal nav button:hover span, .painel .menu-sinal nav button:hover svg { color: #fff !important; }
 [data-theme="claro"] .painel :is(h1,h2,h3,h4).text-white:not(.menu-sinal *) { color: #0F2533 !important; }
+
+/* ===== Selos de estado (pilulas) no padrao Sinal: fundo suave + texto escuro ===== */
+[data-theme="claro"] .painel span.rounded-full.bg-green-600:not(.min-w-\[20px\]),
+[data-theme="claro"] .painel span.rounded-full.bg-green-500 { background-color: #DDF5F1; color: #006B5E !important; font-weight: 600; }
+[data-theme="claro"] .painel span.rounded-full.bg-red-600,
+[data-theme="claro"] .painel span.rounded-full.bg-red-500 { background-color: #FCE3E1; color: #8F1F1A !important; font-weight: 600; }
+[data-theme="claro"] .painel span.rounded-full.bg-yellow-600,
+[data-theme="claro"] .painel span.rounded-full.bg-yellow-500,
+[data-theme="claro"] .painel span.rounded-full.bg-orange-500 { background-color: #FFEBD6; color: #8A4300 !important; font-weight: 600; }
+[data-theme="claro"] .painel span.rounded-full.bg-blue-600,
+[data-theme="claro"] .painel span.rounded-full.bg-blue-500 { background-color: #E4EEFF; color: #0845A8 !important; font-weight: 600; }
+/* linhas de tabela: hover suave */
+[data-theme="claro"] .painel tbody tr:hover { background-color: #F5F8FA; }
+[data-theme="claro"] .painel tbody tr.hover\:bg-\[\#151821\]:hover { background-color: #F5F8FA; }
+[data-theme="claro"] .painel span.rounded-full:is(.bg-green-600,.bg-green-500,.bg-red-600,.bg-red-500,.bg-yellow-600,.bg-yellow-500,.bg-orange-500,.bg-blue-600,.bg-blue-500):not(.min-w-\[20px\]) { display: inline-flex; align-items: center; white-space: nowrap; }

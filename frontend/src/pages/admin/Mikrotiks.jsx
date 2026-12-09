@@ -637,7 +637,7 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
                 <td className="p-2">
                   <span className={`text-xs px-2 py-0.5 rounded border ${badge.cls}`}>{badge.label}</span>
                 </td>
-                <td className="p-2"><Sensivel>{m.ip}</Sensivel></td>
+                <td className="p-2 font-mono text-[13px]"><Sensivel>{m.ip}</Sensivel></td>
                 <td className="p-2">
                   {m.portal_nome ? (
                     <span className="text-xs px-2 py-0.5 rounded border border-blue-800/50 bg-blue-900/20 text-blue-400">{m.portal_nome}</span>
@@ -650,11 +650,11 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
                     <span className="text-gray-500 text-xs">Verificando...</span>
                   ) : (
                     <span className={`text-xs px-3 py-1 rounded-full text-white ${m.status === "online" ? "bg-green-600" : "bg-red-600"}`}>
-                      {m.status === "online" ? "Online" : "Offline"}
+                      <i className="inline-block w-1.5 h-1.5 rounded-full bg-current mr-1.5 align-middle" />{m.status === "online" ? "Online" : "Offline"}
                     </span>
                   )}
                 </td>
-                <td className="p-2">{trilhas[m.id]?.usuarios_ativos ?? m.usuarios_ativos ?? 0}</td>
+                <td className="p-2 font-mono">{trilhas[m.id]?.usuarios_ativos ?? m.usuarios_ativos ?? 0}</td>
                 <td className="p-2">
                   {renderAcoes(m)}
                 </td>
@@ -680,7 +680,7 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
                     <span className="text-gray-500 text-xs shrink-0">Verificando...</span>
                   ) : (
                     <span className={`text-xs px-3 py-1 rounded-full text-white shrink-0 ${m.status === "online" ? "bg-green-600" : "bg-red-600"}`}>
-                      {m.status === "online" ? "Online" : "Offline"}
+                      <i className="inline-block w-1.5 h-1.5 rounded-full bg-current mr-1.5 align-middle" />{m.status === "online" ? "Online" : "Offline"}
                     </span>
                   )}
                 </div>
