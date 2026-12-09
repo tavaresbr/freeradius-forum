@@ -295,14 +295,14 @@ export default function AdminLayout({ children }) {
           fixed lg:static inset-y-0 left-0 z-30
           ${sidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full lg:translate-x-0'}
           transition-transform duration-300 ease-in-out
-          tema-site w-72 bg-white border-r border-apex-100 flex flex-col
+          menu-sinal w-72 border-r flex flex-col
           lg:shadow-none
         `}
       >
         {/* Logo Header */}
-        <div className="p-6 border-b border-apex-100">
+        <div className="p-6 border-b borda-menu">
           <div className="flex items-center justify-between">
-            <MarcaApex className="text-lg" local="painel" empresa={slug} />
+            <MarcaApex className="text-lg" local="painel" empresa={slug} tema="claro" />
             <div className="hidden lg:flex items-center">
               <TogglePrivacidade className="text-gray-600" />
               <ToggleTema className="text-gray-600" />
@@ -352,7 +352,7 @@ export default function AdminLayout({ children }) {
               </div>
             )}
             {user?.role && (
-              <span className="mt-1 inline-block px-2 py-0.5 bg-apex-100 text-apex-700 rounded text-[10px] uppercase">
+              <span className="mt-1 inline-block px-2 py-0.5 selo-papel rounded text-[10px] uppercase">
                 {user.role}
               </span>
             )}
@@ -388,13 +388,13 @@ export default function AdminLayout({ children }) {
                       className={`
                         w-full flex items-center justify-between px-4 py-3 rounded-lg font-medium transition-all duration-200 cursor-pointer
                         ${isChildActive
-                          ? 'bg-apex-50 text-apex-700'
-                          : 'text-gray-600 hover:bg-apex-50 hover:text-apex-900'
+                          ? 'text-white font-semibold'
+                          : 'text-gray-600'
                         }
                       `}
                     >
                       <div className="flex items-center gap-3">
-                        <span className={isChildActive ? 'text-apex-600' : 'text-gray-500'}>
+                        <span className={isChildActive ? 'text-white' : 'text-gray-500'}>
                           {item.icon}
                         </span>
                         <span className="text-sm">{item.title}</span>
@@ -412,8 +412,8 @@ export default function AdminLayout({ children }) {
                             className={`
                               block px-3 py-2 rounded-lg text-sm transition-all duration-200 cursor-pointer
                               ${isActive(child.path)
-                                ? 'bg-apex-100 text-apex-700 border border-apex-200'
-                                : 'text-gray-600 hover:bg-apex-50 hover:text-apex-900'
+                                ? 'item-ativo'
+                                : 'text-gray-600'
                               }
                             `}
                             onClick={() => setSidebarOpen(false)}
@@ -435,18 +435,18 @@ export default function AdminLayout({ children }) {
                   className={`
                     flex items-center gap-3 px-4 py-3 rounded-lg font-medium transition-all duration-200 cursor-pointer mb-1
                     ${isActive(item.path)
-                      ? 'bg-apex-100 text-apex-700 border border-apex-200'
-                      : 'text-gray-600 hover:bg-apex-50 hover:text-apex-900'
+                      ? 'item-ativo'
+                      : 'text-gray-600'
                     }
                   `}
                   onClick={() => setSidebarOpen(false)}
                 >
-                  <span className={isActive(item.path) ? 'text-apex-600' : 'text-gray-500'}>
+                  <span className={isActive(item.path) ? 'text-tinta' : 'text-gray-500'}>
                     {item.icon}
                   </span>
                   <span className="text-sm">{item.title}</span>
                   {item.badge > 0 && (
-                    <span className="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-green-600 text-white text-xs font-semibold flex items-center justify-center">
+                    <span className="ml-auto min-w-[20px] h-5 px-1.5 rounded-full bg-alerta text-white text-xs font-semibold flex items-center justify-center">
                       {item.badge > 99 ? '99+' : item.badge}
                     </span>
                   )}
@@ -457,7 +457,7 @@ export default function AdminLayout({ children }) {
           </div>
         </nav>
 
-        <div className="p-4 border-t border-apex-100">
+        <div className="p-4 border-t borda-menu">
             {/* Logout Button */}
             <button
               onClick={handleLogout}
