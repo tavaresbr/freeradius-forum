@@ -43,7 +43,7 @@ function ContatosAbas({ headers }) {
       <div className="flex gap-2 flex-wrap">
         {subs.map(([id, titulo]) => (
           <button key={id} onClick={() => setSub(id)} aria-pressed={sub === id}
-            className={`px-3 py-1 rounded-full text-xs cursor-pointer border ${sub === id ? "bg-blue-600 border-blue-600 text-white" : "border-gray-700 text-gray-300 hover:bg-[#252b3b]"}`}>{titulo}</button>
+            className={`px-3 py-1 rounded-full text-xs cursor-pointer border ${sub === id ? "bg-tinta border-tinta text-white" : "border-gray-700 text-gray-300 hover:bg-[#252b3b]"}`}>{titulo}</button>
         ))}
       </div>
       {sub === "todos" && <Contatos headers={headers} />}
@@ -63,7 +63,7 @@ function Campanhas() {
       <div className="flex gap-2 flex-wrap">
         {subs.map(([id, titulo]) => (
           <button key={id} onClick={() => setSub(id)} aria-pressed={sub === id}
-            className={`px-3 py-1 rounded-full text-xs cursor-pointer border ${sub === id ? "bg-blue-600 border-blue-600 text-white" : "border-gray-700 text-gray-300 hover:bg-[#252b3b]"}`}>{titulo}</button>
+            className={`px-3 py-1 rounded-full text-xs cursor-pointer border ${sub === id ? "bg-tinta border-tinta text-white" : "border-gray-700 text-gray-300 hover:bg-[#252b3b]"}`}>{titulo}</button>
         ))}
       </div>
       {sub === "promocoes" ? <PromocoesWhatsapp embutido /> : <AvisoOperacional embutido />}
@@ -153,7 +153,7 @@ export default function WhatsAppHub() {
           <div role="tablist" aria-label="Seções do WhatsApp" className="flex justify-start gap-0 overflow-x-auto overflow-y-hidden flex-1 min-w-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {permitidas.map((a) => (
               <button key={a.id} role="tab" aria-selected={a.id === atual.id} onClick={() => navigate(`/admin/${empresaSlug}/atendimento/${a.id}`)}
-                className={`px-2.5 py-2 text-sm whitespace-nowrap cursor-pointer border-b-2 -mb-px ${a.id === atual.id ? "border-orange-500 text-white font-medium" : "border-transparent text-gray-400 hover:text-gray-200"}`}>
+                className={`px-2.5 py-2 text-sm whitespace-nowrap cursor-pointer border-b-2 -mb-px ${a.id === atual.id ? "border-sinal text-white font-medium" : "border-transparent text-gray-400 hover:text-gray-200"}`}>
                 {a.titulo}
               </button>
             ))}
