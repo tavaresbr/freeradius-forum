@@ -1,7 +1,7 @@
 // WhatsApp pos-liberacao: nao vazar o nome do titular de um CPF nem apontar a credencial por MAC.
 const test = require('node:test');
 const assert = require('node:assert');
-const { criarDb, carregar } = require('../helpers/mocks');
+const { criarDb, carregar, criarReq, criarRes } = require('../helpers/mocks');
 
 function montar({ leadPorCpf = null, leadPorId = null, lgpdPorMac = null } = {}) {
   const enviados = [];
@@ -111,11 +111,88 @@ test('confirmacao: trava anti-repeticao barra lgpd/lead repetido, mas NUNCA paga
 
 test('confirmacao: validarConfirmacao e mesclarComPadrao', () => {
   const cc = require('../../src/utils/confirmacaoConexao');
-  assert.deepStrictEqual(cc.validarConfirmacao({ ativo: false, nao_repetir_horas: 12 }), { ativo: false, nao_repetir_horas: 12 });
+  assert.deepStrictEqual(cc.validarConfirmacao({ ativo: false, nao_repetir_horas: 12 }), { ativo: false, nao_repetir_horas: 12, numero_id: null });
   assert.strictEqual(cc.validarConfirmacao({ ativo: true }).nao_repetir_horas, 24);
   assert.throws(() => cc.validarConfirmacao({ ativo: 'sim' }), /ligada ou desligada/);
   assert.throws(() => cc.validarConfirmacao({ ativo: true, nao_repetir_horas: -1 }), /0 a 168/);
   assert.throws(() => cc.validarConfirmacao({ ativo: true, nao_repetir_horas: 1.5 }), /0 a 168/);
-  assert.deepStrictEqual(cc.mesclarComPadrao(undefined), { ativo: true, nao_repetir_horas: 24 });
+  assert.deepStrictEqual(cc.mesclarComPadrao(undefined), { ativo: true, nao_repetir_horas: 24, numero_id: null });
   assert.strictEqual(cc.mesclarComPadrao({ ativo: false }).ativo, false);
+});
+
+test('confirmacao: validarConfirmacao aceita numero_id null/0/positivo e recusa o resto', () => {
+  const cc = require('../../src/utils/confirmacaoConexao');
+  assert.strictEqual(cc.validarConfirmacao({ ativo: true }).numero_id, null);
+  assert.strictEqual(cc.validarConfirmacao({ ativo: true, numero_id: null }).numero_id, null);
+  assert.strictEqual(cc.validarConfirmacao({ ativo: true, numero_id: 0 }).numero_id, 0);
+  assert.strictEqual(cc.validarConfirmacao({ ativo: true, numero_id: '4' }).numero_id, 4);
+  assert.throws(() => cc.validarConfirmacao({ ativo: true, numero_id: -1 }), /inválido/);
+  assert.throws(() => cc.validarConfirmacao({ ativo: true, numero_id: 'x' }), /inválido/);
+  assert.strictEqual(cc.mesclarComPadrao({ numero_id: 3 }).numero_id, 3);
+  assert.strictEqual(cc.mesclarComPadrao({}).numero_id, null);
+});
+
+function limparCache() { const path = require('node:path'); const raiz = path.resolve(__dirname, '..', '..', 'src'); for (const k of Object.keys(require.cache)) if (k.startsWith(raiz)) delete require.cache[k]; }
+function montarNumero({ confirmacao = {}, padrao = 0, existentes = [2, 3] } = {}) {
+  limparCache();
+  const enviados = [];
+  const cfg = { confirmacao_conexao: { ativo: true, nao_repetir_horas: 0, ...confirmacao }, ...(padrao ? { numero_envios: { numero_id: padrao } } : {}) };
+  const db = criarDb(async (sql, p) => {
+    if (/FROM portais WHERE id/.test(sql)) return [[{ enabled: 1, template: 'Ola {{nome}}' }]];
+    if (/FROM empresa_configs/.test(sql)) return [[{ config_json: JSON.stringify(cfg) }]];
+    if (/FROM whatsapp_numeros WHERE id = \? AND empresa_id = \?/.test(sql)) return existentes.includes(p[0]) ? [[{ id: p[0], nome: 'N', instance_name: 'i' }]] : [[]];
+    if (/FROM whatsapp_logs/.test(sql)) return [[]];
+    return undefined;
+  });
+  const mod = carregar('src/services/whatsappNotify.js', {
+    db,
+    extras: { 'src/controllers/whatsappController.js': { enviarMensagemDireta: async (tel, msg, emp, numeroId) => { enviados.push({ tel, numeroId }); } } },
+  });
+  return { mod, enviados };
+}
+
+test('confirmacao: envia pelo numero escolhido; sem escolha usa o padrao; escolhido removido cai no padrao', async () => {
+  const un = silencia();
+  try {
+    let t = montarNumero({ confirmacao: { numero_id: 2 }, padrao: 3 });
+    await t.mod.notificarLiberacao({ ...base, telefone: '11977776666', contexto_tipo: 'lgpd' });
+    assert.strictEqual(t.enviados[0].numeroId, 2);
+
+    t = montarNumero({ confirmacao: { numero_id: null }, padrao: 3 });
+    await t.mod.notificarLiberacao({ ...base, telefone: '11977776666', contexto_tipo: 'lgpd' });
+    assert.strictEqual(t.enviados[0].numeroId, 3, 'sem escolha = numero padrao dos envios');
+
+    t = montarNumero({ confirmacao: { numero_id: 0 }, padrao: 3 });
+    await t.mod.notificarLiberacao({ ...base, telefone: '11977776666', contexto_tipo: 'lgpd' });
+    assert.strictEqual(t.enviados[0].numeroId, 0, 'principal escolhido explicitamente');
+
+    t = montarNumero({ confirmacao: { numero_id: 9 }, padrao: 3 });
+    await t.mod.notificarLiberacao({ ...base, telefone: '11977776666', contexto_tipo: 'lgpd' });
+    assert.strictEqual(t.enviados[0].numeroId, 3, 'numero removido volta ao padrao');
+  } finally { un(); }
+});
+
+test('confirmacao: salvar valida o numero (de outra empresa = 400) e grava numero_id', async () => {
+  limparCache();
+  const salvos = [];
+  const db = criarDb(async (sql, p) => {
+    if (/FROM whatsapp_numeros WHERE id = \? AND empresa_id = \?/.test(sql)) return p[0] === 2 && p[1] === 5 ? [[{ id: 2, nome: 'N', instance_name: 'i' }]] : [[]];
+    return undefined;
+  });
+  const ctrl = carregar('src/controllers/whatsappController.js', {
+    db,
+    extras: { 'src/services/whatsappAutomacao.js': { salvarChave: async (emp, chave, cfg) => { salvos.push({ emp, chave, cfg }); }, lerConfigJson: async () => ({}) } },
+  });
+  const un = silencia();
+  try {
+    let res = criarRes();
+    await ctrl.salvarConfirmacaoConexao(criarReq({ empresa_id: 5, body: { ativo: true, nao_repetir_horas: 24, numero_id: 2 } }), res);
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(salvos[0].cfg.numero_id, 2);
+
+    res = criarRes();
+    await ctrl.salvarConfirmacaoConexao(criarReq({ empresa_id: 6, body: { ativo: true, numero_id: 2 } }), res);
+    assert.strictEqual(res.statusCode, 400);
+    assert.strictEqual(salvos.length, 1, 'nada gravado');
+  } finally { un(); }
 });

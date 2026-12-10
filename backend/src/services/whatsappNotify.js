@@ -328,7 +328,15 @@ async function notificarLiberacao(ctx) {
     }
 
     try {
-      await enviarMensagemDireta(telefoneComDDI, mensagemFinal, empresa_id, await require("../utils/numeroEnvio").numeroPadrao(empresa_id));
+      const numeroEnvio = require("../utils/numeroEnvio");
+      // Numero escolhido para a confirmacao (null = numero padrao dos envios automaticos). Numero removido/de outra
+      // empresa cai no padrao; numero desconectado NAO troca sozinho (o envio falha e fica no log).
+      let numeroDoEnvio = null;
+      if (confirmacao.numero_id !== null && confirmacao.numero_id !== undefined) {
+        try { numeroDoEnvio = await numeroEnvio.validarNumero(empresa_id, confirmacao.numero_id); } catch { numeroDoEnvio = null; }
+      }
+      if (numeroDoEnvio === null) numeroDoEnvio = await numeroEnvio.numeroPadrao(empresa_id);
+      await enviarMensagemDireta(telefoneComDDI, mensagemFinal, empresa_id, numeroDoEnvio);
       await gravarLog({
         empresa_id, portal_id: portalId, telefone: telefoneComDDI,
         mensagem: mensagemFinal, contexto_tipo, referencia_id,

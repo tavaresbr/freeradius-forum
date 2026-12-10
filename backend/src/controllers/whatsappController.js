@@ -478,6 +478,8 @@ async function salvarConfirmacaoConexao(req, res) {
   try {
     const cc = require("../utils/confirmacaoConexao");
     const cfg = cc.validarConfirmacao(req.body);
+    // numero escolhido tem que ser da empresa (0 = principal, null = numero padrao dos envios automaticos)
+    if (cfg.numero_id) cfg.numero_id = await require("../utils/numeroEnvio").validarNumero(req.empresa_id, cfg.numero_id);
     await require("../services/whatsappAutomacao").salvarChave(req.empresa_id, "confirmacao_conexao", cfg);
     res.json(cfg);
   } catch (err) {
