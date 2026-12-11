@@ -124,43 +124,23 @@ function comEnv(vars, fn) {
   return Promise.resolve().then(fn).finally(() => { for (const k of Object.keys(antes)) { if (antes[k] == null) delete process.env[k]; else process.env[k] = antes[k]; } });
 }
 
-test('createClient MikroTik gera senha propria do roteador quando o script configura a conta', () => comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada' }, async () => {
+test('createClient nunca grava senha propria do roteador (senha unica do .env)', () => comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada' }, async () => {
   const { mod, db } = setup();
   const res = criarRes();
   await mod.createClient(criarReq({ empresa_id: 7, body: { name: 'RB-01' } }), res);
   assert.equal(res.statusCode, 200);
   const ins = db.calls.find((c) => /INSERT INTO empresa_vpn_peers/.test(c.sql));
-  assert.match(ins.sql, /senha_roteador/);
-  const senha = ins.params[4];
-  assert.match(senha, /^[A-Za-z0-9_-]{20}$/);
-  assert.notEqual(senha, 'compartilhada');
-  assert.ok(!JSON.stringify(res.body).includes(senha), 'a senha nao volta na resposta da criacao');
+  assert.ok(!/senha_roteador/.test(ins.sql));
 }));
 
-test('createClient: sem ROUTER_ADMIN_PASSWORD ou peer de outro tipo nao gera senha', async () => {
-  await comEnv({ ROUTER_ADMIN_PASSWORD: null }, async () => {
-    const { mod, db } = setup();
-    await mod.createClient(criarReq({ empresa_id: 7, body: { name: 'RB-01' } }), criarRes());
-    assert.ok(!/senha_roteador/.test(db.calls.find((c) => /INSERT INTO empresa_vpn_peers/.test(c.sql)).sql));
-  });
-  await comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada' }, async () => {
-    const { mod, db } = setup();
-    await mod.createClient(criarReq({ empresa_id: 7, body: { name: 'OM-01', tipo: 'omada' } }), criarRes());
-    assert.ok(!/senha_roteador/.test(db.calls.find((c) => /INSERT INTO empresa_vpn_peers/.test(c.sql)).sql));
-  });
-});
-
-test('script: usa a senha do proprio peer, nunca a compartilhada; peer antigo segue com a do .env', () => comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada', ROUTER_ADMIN_USER: null }, async () => {
-  let s = setup({ tipoDoPeer: 'mikrotik', senhaDoPeer: 'SenhaDoPeer123' });
-  let res = criarRes();
-  await s.mod.getClientConfig(criarReq({ empresa_id: 7, params: { id: 'id1' } }), res);
-  assert.ok(res.body.routerOsScript.includes('password="SenhaDoPeer123"'));
-  assert.ok(!res.body.routerOsScript.includes('compartilhada'));
-
-  s = setup({ tipoDoPeer: 'mikrotik' });
-  res = criarRes();
-  await s.mod.getClientConfig(criarReq({ empresa_id: 7, params: { id: 'id1' } }), res);
-  assert.ok(res.body.routerOsScript.includes('password="compartilhada"'));
+test('script: todo peer MikroTik usa a mesma senha do .env', () => comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada', ROUTER_ADMIN_USER: null }, async () => {
+  for (const senhaDoPeer of ['SenhaAntigaDoPeer', undefined]) {
+    const s = setup({ tipoDoPeer: 'mikrotik', senhaDoPeer });
+    const res = criarRes();
+    await s.mod.getClientConfig(criarReq({ empresa_id: 7, params: { id: 'id1' } }), res);
+    assert.ok(res.body.routerOsScript.includes('password="compartilhada"'));
+    assert.ok(!res.body.routerOsScript.includes('SenhaAntigaDoPeer'));
+  }
 }));
 
 test('script: API e bloqueio valem so para o servidor da VPN (10.8.0.1), nao para a faixa toda', async () => {
@@ -173,13 +153,4 @@ test('script: API e bloqueio valem so para o servidor da VPN (10.8.0.1), nao par
   assert.ok(sc.includes('chain=input action=drop in-interface=wg-hotspot src-address=!10.8.0.1'));
   assert.ok(sc.includes('chain=forward action=drop in-interface=wg-hotspot src-address=!10.8.0.1'));
   assert.ok(sc.indexOf('API do painel via VPN') < sc.indexOf('Bloqueia outros peers da VPN'));
-});
-
-test('peersLivres leva a senha propria do peer para o assistente (e nada quando nao ha)', () => {
-  const r = peersLivres([
-    { name: 'A', address: '10.8.0.2', tipo: 'mikrotik', usuario_roteador: 'painel', senha_roteador: 'S1' },
-    { name: 'B', address: '10.8.0.3', tipo: 'mikrotik' },
-  ], []);
-  assert.deepEqual([r[0].usuario, r[0].senha], ['painel', 'S1']);
-  assert.ok(!('senha' in r[1]));
 });

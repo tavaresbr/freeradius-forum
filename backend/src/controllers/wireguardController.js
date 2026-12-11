@@ -8,7 +8,7 @@ const { temColuna } = require('../utils/schemaCache');
 const { TIPOS_GATEWAY } = require('../constants/tiposGateway');
 const { ssidDoPeer } = require('../utils/ssid');
 const { linhasWifi } = require('../utils/wifiScript');
-const { credenciaisRoteador, linhasUsuarioRoteador, gerarSenhaRoteador } = require('../utils/roteadorAdmin');
+const { credenciaisRoteador, linhasUsuarioRoteador } = require('../utils/roteadorAdmin');
 
 const WG_URL = `http://127.0.0.1:${process.env.WG_PANEL_PORT || '51821'}`;
 const WG_PASS = process.env.WG_PASS || '';
@@ -200,14 +200,7 @@ exports.createClient = async (req, res) => {
     if (!novo) {
       throw new Error("peer criado mas nao localizado no wg-easy");
     }
-    // Senha propria do roteador (so MikroTik e so quando o script configura a conta: ROUTER_ADMIN_PASSWORD definida).
-    const comSenha = comTipo && tipo === "mikrotik" && !!credenciaisRoteador().senha && (await temColuna("empresa_vpn_peers", "senha_roteador"));
-    if (comSenha) {
-      await db.execute(
-        "INSERT INTO empresa_vpn_peers (empresa_id, wg_client_id, nome, tipo, senha_roteador) VALUES (?, ?, ?, ?, ?)",
-        [req.empresa_id, novo.id, nome, tipo, gerarSenhaRoteador()]
-      );
-    } else if (comTipo) {
+    if (comTipo) {
       await db.execute(
         "INSERT INTO empresa_vpn_peers (empresa_id, wg_client_id, nome, tipo) VALUES (?, ?, ?, ?)",
         [req.empresa_id, novo.id, nome, tipo]
@@ -305,9 +298,8 @@ exports.getClientConfig = async (req, res) => {
     // O retorno inclui a chave privada e a preshared do peer: so a empresa dona
     // do peer pode le-las (mesma regra do deleteClient).
     const comTipo = await temColuna("empresa_vpn_peers", "tipo");
-    const comSenha = await temColuna("empresa_vpn_peers", "senha_roteador");
     const [[peer]] = await db.execute(
-      `SELECT nome${comTipo ? ", tipo" : ""}${comSenha ? ", senha_roteador" : ""} FROM empresa_vpn_peers WHERE wg_client_id = ? AND empresa_id = ?`,
+      `SELECT nome${comTipo ? ", tipo" : ""} FROM empresa_vpn_peers WHERE wg_client_id = ? AND empresa_id = ?`,
       [id, req.empresa_id]
     );
     if (!peer) {
@@ -345,10 +337,11 @@ exports.getClientConfig = async (req, res) => {
     // Nome da rede Wi-Fi = nome do peer (padrao "Hotspot-WiFi" se vazio)
     const SSID = ssidDoPeer(peer.nome);
     const VPN_SERVER = "10.8.0.1";
-    // Senha do roteador: a propria do peer; peers antigos (sem senha propria) seguem com a do .env.
+    // Senha do roteador: sempre a MESMA (ROUTER_ADMIN_PASSWORD do .env), para todos os scripts. Nao ha senha
+    // gerada por peer (confundia): a coluna empresa_vpn_peers.senha_roteador (migration 082) nao e mais usada.
     const credPadrao = credenciaisRoteador();
     const adminUsuario = credPadrao.usuario;
-    const adminSenha = credPadrao.senha ? (peer.senha_roteador || credPadrao.senha) : null;
+    const adminSenha = credPadrao.senha || null;
 
     // Cria so se nao existir nenhum item com esse comment.
     const unicoPorComment = (menu, comment, cmdAdd) =>
