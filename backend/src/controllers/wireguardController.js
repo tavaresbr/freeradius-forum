@@ -8,7 +8,6 @@ const { temColuna } = require('../utils/schemaCache');
 const { TIPOS_GATEWAY } = require('../constants/tiposGateway');
 const { ssidDoPeer } = require('../utils/ssid');
 const { linhasWifi } = require('../utils/wifiScript');
-const { credenciaisRoteador, linhasUsuarioRoteador } = require('../utils/roteadorAdmin');
 
 const WG_URL = `http://127.0.0.1:${process.env.WG_PANEL_PORT || '51821'}`;
 const WG_PASS = process.env.WG_PASS || '';
@@ -337,11 +336,6 @@ exports.getClientConfig = async (req, res) => {
     // Nome da rede Wi-Fi = nome do peer (padrao "Hotspot-WiFi" se vazio)
     const SSID = ssidDoPeer(peer.nome);
     const VPN_SERVER = "10.8.0.1";
-    // Senha do roteador: sempre a MESMA (ROUTER_ADMIN_PASSWORD do .env), para todos os scripts. Nao ha senha
-    // gerada por peer (confundia): a coluna empresa_vpn_peers.senha_roteador (migration 082) nao e mais usada.
-    const credPadrao = credenciaisRoteador();
-    const adminUsuario = credPadrao.usuario;
-    const adminSenha = credPadrao.senha || null;
 
     // Cria so se nao existir nenhum item com esse comment.
     const unicoPorComment = (menu, comment, cmdAdd) =>
@@ -397,16 +391,8 @@ exports.getClientConfig = async (req, res) => {
       `# --- Wi-Fi aberto, com clientes isolados entre si (o portal cativo controla o acesso) ---`,
       ...linhasWifi(SSID),
 
-      ...(adminSenha
-        ? [
-            `# --- Usuario e senha do roteador (mesmos do cadastro do equipamento no painel) ---`,
-            ...linhasUsuarioRoteador(adminUsuario, adminSenha, `${VPN_SERVER}/32`),
-            `# --- Falta so: o wizard de Hotspot no painel ---`,
-          ]
-        : [
-            `# --- Falta so: senha do admin e o wizard de Hotspot no painel ---`,
-            `:put "ATENCAO: defina a senha do admin com: /user set admin password=SUA_SENHA (use a mesma no cadastro do equipamento no painel)"`,
-          ]),
+      // O script NAO mexe em usuario nem senha do roteador: vale a senha que ele ja tem (cadastre-a no equipamento).
+      `# --- Falta so: o wizard de Hotspot no painel ---`,
     ].join("\n");
 
     res.json({ conf, tipo, routerOsScript });
