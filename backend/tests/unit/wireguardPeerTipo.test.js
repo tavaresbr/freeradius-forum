@@ -133,14 +133,14 @@ test('createClient nunca grava senha propria do roteador (senha unica do .env)',
   assert.ok(!/senha_roteador/.test(ins.sql));
 }));
 
-test('script: todo peer MikroTik usa a mesma senha do .env', () => comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada', ROUTER_ADMIN_USER: null }, async () => {
-  for (const senhaDoPeer of ['SenhaAntigaDoPeer', undefined]) {
-    const s = setup({ tipoDoPeer: 'mikrotik', senhaDoPeer });
-    const res = criarRes();
-    await s.mod.getClientConfig(criarReq({ empresa_id: 7, params: { id: 'id1' } }), res);
-    assert.ok(res.body.routerOsScript.includes('password="compartilhada"'));
-    assert.ok(!res.body.routerOsScript.includes('SenhaAntigaDoPeer'));
-  }
+test('script: nunca troca usuario nem senha do roteador (mesmo com ROUTER_ADMIN_PASSWORD no .env)', () => comEnv({ ROUTER_ADMIN_PASSWORD: 'compartilhada', ROUTER_ADMIN_USER: null }, async () => {
+  const s = setup({ tipoDoPeer: 'mikrotik' });
+  const res = criarRes();
+  await s.mod.getClientConfig(criarReq({ empresa_id: 7, params: { id: 'id1' } }), res);
+  const sc = res.body.routerOsScript;
+  assert.ok(!/\/user /.test(sc));
+  assert.ok(!sc.includes('compartilhada'));
+  assert.ok(!/password=/.test(sc.replace(/private-key=|preshared-key=/g, '')) || !/\bpassword=/.test(sc));
 }));
 
 test('script: API e bloqueio valem so para o servidor da VPN (10.8.0.1), nao para a faixa toda', async () => {
