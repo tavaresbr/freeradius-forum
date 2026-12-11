@@ -5,6 +5,8 @@ const db = require("../../db");
 const wpp = require("./whatsappController");
 const { MSG_PADRAO, validarConfig, numeroDoJid } = require("../utils/suporte");
 
+// Numero de contato padrao (WhatsApp) quando a config nao define um e nao ha numero conectado.
+const SUPORTE_PADRAO = String(process.env.SUPORTE_WHATSAPP || "5593991935695").replace(/\D/g, "");
 const plataformaId = () => parseInt(process.env.SITE_EMPRESA_ID, 10) || 1;
 let cacheNumero = { v: null, ate: 0 };
 
@@ -37,7 +39,7 @@ async function numeroConectado() {
 exports.publico = async (req, res) => {
   try {
     const c = await lerConfig();
-    const whatsapp = c.telefone || (await numeroConectado());
+    const whatsapp = c.telefone || (await numeroConectado()) || SUPORTE_PADRAO;
     // Modo chat: abre a conversa dentro do sistema (nao precisa de numero); o WhatsApp externo vira so um atalho opcional.
     const ativo = c.modo === "chat" ? !!c.ativo : !!(c.ativo && whatsapp);
     res.json({ ativo, modo: c.modo, whatsapp: c.ativo ? whatsapp : null, mensagem: c.mensagem });
