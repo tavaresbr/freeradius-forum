@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
+import BolinhaSuporte from '../../components/public/BolinhaSuporte'
 import SiteHeader from "../../components/public/SiteHeader";
 import { PERIODOS, periodosDoPlano, rotuloPeriodo, totalDoPeriodo } from "../../utils/periodoPlano";
 import CamposEmpresa, { CAMPOS_EMPRESA_VAZIOS } from "../../components/CamposEmpresa";
@@ -90,6 +91,7 @@ export default function Registro() {
   return (
     <div className="tema-site flex items-center justify-center min-h-screen bg-apex-50 p-4 pt-24">
       <SiteHeader />
+      <BolinhaSuporte />
       <form
         onSubmit={handleSubmit}
         className="bg-white border border-apex-100 p-8 rounded-xl shadow-xl w-full max-w-md"
