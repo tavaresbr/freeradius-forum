@@ -35,6 +35,7 @@
     "exceljs": {
       "unzipper": "0.12.5"
     },
-    "uuid": "$uuid"
+    "uuid": "$uuid",
+    "glob": "^14.0.9"
   }
 }

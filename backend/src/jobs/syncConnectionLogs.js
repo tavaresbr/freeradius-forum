@@ -93,7 +93,7 @@ async function syncConnectionLogs() {
       `SELECT
         ra.acctuniqueid,
         ra.username,
-        COALESCE(m.empresa_id, ru.empresa_id, ep.id, lm.empresa_id) AS empresa_id,
+        COALESCE(m.empresa_id, ru.empresa_id, ep.id, lm.empresa_id, apm.empresa_id) AS empresa_id,
         ll.cpf AS lead_cpf,
         ra.callingstationid AS mac,
         ra.calledstationid,
@@ -130,12 +130,24 @@ async function syncConnectionLogs() {
          GROUP BY mac_norm
          HAVING COUNT(DISTINCT empresa_id) = 1
       ) lm ON lm.mac_norm = UPPER(REPLACE(REPLACE(ra.callingstationid, '-', ''), ':', '')) COLLATE utf8mb4_unicode_ci
+      -- Ultimissimo recurso: o AP de origem (Called-Station-Id "MAC-DO-AP:SSID" de Omada/UniFi/Grandstream) quando esse
+      -- MAC esta no catalogo access_points de UMA unica empresa. AP em mais de uma empresa, ou Called-Station-Id sem MAC
+      -- (MikroTik manda o nome do hotspot server) = ambiguo/sem chave = continua sem empresa (pulada).
+      LEFT JOIN (
+         SELECT UPPER(REPLACE(REPLACE(mac, '-', ''), ':', '')) COLLATE utf8mb4_unicode_ci AS mac_norm,
+                MIN(empresa_id) AS empresa_id
+         FROM access_points
+         WHERE mac IS NOT NULL AND mac <> ''
+         GROUP BY mac_norm
+         HAVING COUNT(DISTINCT empresa_id) = 1
+      ) apm ON ra.calledstationid COLLATE utf8mb4_unicode_ci REGEXP '^[0-9A-Fa-f]{2}([-:][0-9A-Fa-f]{2}){5}'
+           AND apm.mac_norm = UPPER(REPLACE(REPLACE(LEFT(ra.calledstationid, 17), '-', ''), ':', '')) COLLATE utf8mb4_unicode_ci
       LEFT JOIN (
          SELECT mac, empresa_id, MAX(cpf) AS cpf
          FROM leads
          GROUP BY mac, empresa_id
       ) ll ON ll.mac COLLATE utf8mb4_unicode_ci = ra.callingstationid COLLATE utf8mb4_unicode_ci
-          AND ll.empresa_id = COALESCE(m.empresa_id, ru.empresa_id, ep.id, lm.empresa_id)
+          AND ll.empresa_id = COALESCE(m.empresa_id, ru.empresa_id, ep.id, lm.empresa_id, apm.empresa_id)
       WHERE COALESCE(ra.acctupdatetime, ra.acctstoptime, ra.acctstarttime) > ?
       ORDER BY sort_key ASC
       LIMIT 5000`,

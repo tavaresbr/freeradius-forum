@@ -51,8 +51,8 @@ test('SQL resolve a empresa tambem pelo prefixo (validando que a empresa existe)
   await job(db)();
   const q = conn.calls.find((c) => /FROM radacct ra/.test(c.sql));
   assert.match(q.sql, /LEFT JOIN empresas ep/);
-  assert.match(q.sql, /COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id\) AS empresa_id/);
-  assert.match(q.sql, /ll\.empresa_id = COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id\)/);
+  assert.match(q.sql, /COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id, apm\.empresa_id\) AS empresa_id/);
+  assert.match(q.sql, /ll\.empresa_id = COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id, apm\.empresa_id\)/);
 });
 
 test('linha sem empresa resolvida e' + " ignorada com aviso; resolvida e gravada com CPF so se valido", async () => {
@@ -79,10 +79,24 @@ test('ultimo recurso: empresa pelo MAC so quando UMA empresa tem lead com ele (o
   const db = criarDb(); db.getConnection = async () => conn;
   await job(db)();
   const q = conn.calls.find((c) => /FROM radacct ra/.test(c.sql));
-  assert.match(q.sql, /COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id\) AS empresa_id/);
+  assert.match(q.sql, /COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id, apm\.empresa_id\) AS empresa_id/);
   assert.match(q.sql, /HAVING COUNT\(DISTINCT empresa_id\) = 1/);
-  assert.match(q.sql, /ll\.empresa_id = COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id\)/);
+  assert.match(q.sql, /ll\.empresa_id = COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id, apm\.empresa_id\)/);
   assert.match(q.sql, /UPPER\(REPLACE\(REPLACE\(ra\.callingstationid/);
   // lm vem depois das formas anteriores no COALESCE (nunca antes)
   assert.ok(q.sql.indexOf('ep.id, lm.empresa_id') > q.sql.indexOf('m.empresa_id, ru.empresa_id'));
+});
+
+test('ultimissimo recurso: AP do Called-Station-Id so se o MAC do AP esta no catalogo de UMA empresa', async () => {
+  const conn = fakeConn([]);
+  const db = criarDb(); db.getConnection = async () => conn;
+  await job(db)();
+  const q = conn.calls.find((c) => /FROM radacct ra/.test(c.sql));
+  assert.match(q.sql, /FROM access_points[\s\S]*?HAVING COUNT\(DISTINCT empresa_id\) = 1\s*\) apm ON/);
+  // so com MAC no inicio (MikroTik manda nome do hotspot server: sem chave), comparado normalizado
+  assert.match(q.sql, /ra\.calledstationid COLLATE utf8mb4_unicode_ci REGEXP '\^\[0-9A-Fa-f\]\{2\}/);
+  assert.match(q.sql, /apm\.mac_norm = UPPER\(REPLACE\(REPLACE\(LEFT\(ra\.calledstationid, 17\)/);
+  // AP e' o ULTIMO termo (depois do MAC de lead)
+  assert.ok(q.sql.indexOf('lm.empresa_id, apm.empresa_id') > q.sql.indexOf('ep.id, lm.empresa_id'));
+  assert.match(q.sql, /COALESCE\([^)]*lm\.empresa_id, apm\.empresa_id\) AS empresa_id/);
 });
