@@ -83,9 +83,18 @@ const LOG_CONEXOES = {
   limite: "100,200:packet",
 };
 
+// Bloqueio da gerencia do roteador para os clientes do Wi-Fi: Winbox/SSH/Telnet/FTP/API ficavam acessiveis a quem
+// conecta no hotspot (login/senha unica do roteador). Regra `input drop` so para a REDE DO HOTSPOT nessas portas;
+// 80/443 e 64872+ (hotspot/portal) ficam de fora de proposito. Comentario ASCII fixo = nossa regra (nunca toca as alheias).
+const BLOQUEIO_GERENCIA = {
+  comentario: "apex-bloqueia-gerencia",
+  portas: "21,22,23,8291,8728,8729",
+  vpn: "10.8.0.0/24",
+};
+
 // Paginas padrao do hotspot do MikroTik. Hotspot criado pela API NAO as gera (so o wizard interativo):
 // sem redirect.html o hotspot responde "404 Not Found" a qualquer site HTTP e o portal so abre
 // digitando o IP (caso RB09). O reset-html as recria; login.html/error.html sao nossos e regravados depois.
 const PAGINAS_PADRAO_HOTSPOT = { obrigatoria: "redirect.html", outras: ["rlogin.html", "alogin.html", "logout.html", "flogout.html"] };
 
-module.exports = { PAGINAS_PADRAO_HOTSPOT, HOTSPOT_PADROES, DNS_SEGURO, BRIDGE_HOTSPOT, ON_LOGOUT_HOTSPOT, scriptOnLogout, BLOCK_REDIRECT, LOG_CONEXOES };
+module.exports = { PAGINAS_PADRAO_HOTSPOT, HOTSPOT_PADROES, DNS_SEGURO, BRIDGE_HOTSPOT, ON_LOGOUT_HOTSPOT, scriptOnLogout, BLOCK_REDIRECT, LOG_CONEXOES, BLOQUEIO_GERENCIA };

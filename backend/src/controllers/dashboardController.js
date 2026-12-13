@@ -1,5 +1,6 @@
 const db = require("../../db");
 const { temRecurso } = require("../utils/assinatura");
+const { _condicaoEmpresa: condicaoEmpresa } = require("./radiusLogsController");
 
 exports.getDashboard = async (req, res) => {
   try {
@@ -27,13 +28,23 @@ exports.getDashboard = async (req, res) => {
       [empresaId]
     );
 
-    // Sessões por Mikrotik via radius_users
+    // Conectados por equipamento: so sessoes ABERTAS do radacct (acctstoptime IS NULL). MikroTik casa pelo NAS-IP;
+    // Omada/UniFi/Grandstream (NAS-IP que nao e de nenhum equipamento) caem no equipamento do acesso (radius_users.nas_id).
     const [sessoes] = await db.query(`
-      SELECT m.nome, COUNT(r.username) AS conectados
+      SELECT m.nome, (
+        SELECT COUNT(DISTINCT ra.username)
+          FROM radacct ra
+          LEFT JOIN radius_users ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci
+         WHERE ra.acctstoptime IS NULL
+           AND (
+             ra.nasipaddress COLLATE utf8mb4_unicode_ci = m.ip COLLATE utf8mb4_unicode_ci
+             OR (ru.nas_id = m.id AND ru.empresa_id = m.empresa_id
+                 AND NOT EXISTS (SELECT 1 FROM mikrotiks m2
+                                  WHERE m2.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci))
+           )
+      ) AS conectados
       FROM mikrotiks m
-      LEFT JOIN radius_users r ON r.nas_id = m.id
       WHERE m.empresa_id = ?
-      GROUP BY m.id
     `, [empresaId]);
 
     res.json({
@@ -68,12 +79,16 @@ exports.getHoje = async (req, res) => {
     out.vendas = { aprovadas: Number(v.n), valor: Number(v.total) };
   } catch (err) { console.warn("[dashboard] vendas do dia:", err.message); }
   try {
+    // Mesmo criterio de empresa das Sessoes Ativas (equipamento pelo NAS-IP, dono do username, prefixo e<id>_).
+    const emp2 = condicaoEmpresa(emp);
     const [[c]] = await db.query(
       `SELECT COUNT(DISTINCT IF(ra.acctstoptime IS NULL, ra.username, NULL)) AS abertas,
               COUNT(DISTINCT IF(ra.acctstarttime >= CURDATE(), ra.username, NULL)) AS novas
-         FROM radacct ra JOIN radius_users ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci AND ru.empresa_id = ?
-        WHERE ra.acctstoptime IS NULL OR ra.acctstarttime >= CURDATE()`,
-      [emp]
+         FROM radacct ra
+         LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+         LEFT JOIN radius_users ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci
+        WHERE (ra.acctstoptime IS NULL OR ra.acctstarttime >= CURDATE()) AND ${emp2.sql}`,
+      emp2.params
     );
     out.conexoes = { abertas: Number(c.abertas), novas_hoje: Number(c.novas) };
   } catch (err) { console.warn("[dashboard] conexoes do dia:", err.message); }

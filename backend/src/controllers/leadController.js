@@ -1,6 +1,7 @@
-const { urlHttpSegura } = require("../utils/entradaSegura");
+"use strict";
+const { urlHttpSegura, normalizarMac } = require("../utils/entradaSegura");
 const db = require("../../db");
-const { resolverUsername } = require("../utils/usernameRadius");
+const { resolverUsername, baseDoClienteValida } = require("../utils/usernameRadius");
 const { gerarSenhaRadius } = require("../utils/radiusPassword");
 const { equipamentoDoCliente, verificarLeadExistente, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, podeReceberCredenciais, usernamePertenceAoLead, bloqueiaReliberacao, MSG_ACESSO_ATIVO, bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, cpfConfirmado } = require("../utils/leadUtils");
 const { notificarLiberacao } = require("../services/whatsappNotify");
@@ -21,12 +22,15 @@ exports.capturaPassiva = async (req, res) => {
       return res.status(400).json({ message: "Telefone ou email são obrigatórios" });
     }
     if (cpf && !validarCPF(cpf)) return res.status(400).json({ message: "CPF inválido" });
+    if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
 
     let empresaId = null;
     if (mikrotik_id) {
       const [[mtk]] = await db.execute("SELECT empresa_id FROM mikrotiks WHERE id = ?", [mikrotik_id]);
       empresaId = mtk?.empresa_id || null;
     }
+    // Portal publico: sem empresa resolvida pelo equipamento, CPF/plano valeriam para QUALQUER empresa
+    if (!empresaId) return res.status(400).json({ message: "Requisição inválida" });
 
     const cpfLimpo = cpf ? cpf.replace(/\D/g, "") : null;
 
@@ -120,10 +124,12 @@ exports.leadLogin = async (req, res) => {
   try {
     const { nome, email, telefone, cpf, mac, ip: ipBody, mikrotik_id, data_nascimento } = req.body;
     const ip = ipBody || null; // IP do cliente e' opcional (ex.: AP Intelbras nao o envia)
+    let titularVerificado = false; // so vira o username do lead depois de provado (ver reconexao por CPF abaixo)
 
     if (!mac) {
       return res.status(400).json({ message: "MAC é obrigatório" });
     }
+    if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
     if (cpf && !validarCPF(cpf)) return res.status(400).json({ message: "CPF inválido" });
 
     // Resolver empresa_id via mikrotik_id
@@ -132,10 +138,14 @@ exports.leadLogin = async (req, res) => {
       const [[mtk]] = await db.execute("SELECT empresa_id FROM mikrotiks WHERE id = ?", [mikrotik_id]);
       empresaId = mtk?.empresa_id || null;
     }
+    // Portal publico: sem empresa resolvida pelo equipamento, CPF/plano valeriam para QUALQUER empresa
+    if (!empresaId) return res.status(400).json({ message: "Requisição inválida" });
 
     // Username: usar telefone limpo, ou email, ou MAC
     const telLimpo = telefone ? telefone.replace(/\D/g, '') : null;
     const usernameBase = telLimpo || email || mac;
+    // E-mail/telefone/MAC vem do cliente: nunca no formato reservado e<n>_ (prefixo de empresa)
+    if (!baseDoClienteValida(usernameBase)) return res.status(400).json({ message: "Requisição inválida" });
     // Username REAL do RADIUS: separado por empresa (e<id>_<base>); antigo sem prefixo so se ja e' desta empresa
     const username = await resolverUsername(empresaId, usernameBase);
     const senha = gerarSenhaRadius(); // aleatoria; devolvida ao frontend/WhatsApp
@@ -725,12 +735,15 @@ exports.cadastroCliente = async (req, res) => {
       return res.status(400).json({ message: "Nome, email, telefone e CPF são obrigatórios" });
     }
     if (!validarCPF(cpf)) return res.status(400).json({ message: "CPF inválido" });
+    if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
 
     let empresaId = null;
     if (mikrotik_id) {
       const [[mtk]] = await db.execute("SELECT empresa_id FROM mikrotiks WHERE id = ?", [mikrotik_id]);
       empresaId = mtk?.empresa_id || null;
     }
+    // Portal publico: sem empresa resolvida pelo equipamento, CPF/plano valeriam para QUALQUER empresa
+    if (!empresaId) return res.status(400).json({ message: "Requisição inválida" });
 
     // Verificar CPF duplicado
     const existing = await verificarLeadExistente(cpf, empresaId);

@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const { criarPortaisPadrao, criarPlanosPadrao } = require("../utils/empresaSetup");
 const { criarTrial } = require("../utils/assinatura");
 const { atribuirPerfil } = require("../utils/perfis");
+const { senhaValida, MSG_SENHA_CURTA } = require("../utils/politicaSenha");
 
 const { sanitizarEmpresa, cnpjDuplicado, MSG_CNPJ_DUPLICADO, cpfDuplicado, MSG_CPF_DUPLICADO } = require("../utils/empresaCadastro");
 function gerarSlug(nome) {
@@ -25,6 +26,7 @@ exports.registrarEmpresa = async (req, res) => {
     if (!nome || !email || !senha) {
       return res.status(400).json({ message: "Nome, email e senha são obrigatórios" });
     }
+    if (!senhaValida(senha)) return res.status(400).json({ message: MSG_SENHA_CURTA });
 
     const { dados: emp, erro } = sanitizarEmpresa(req.body, { exigirCompleto: true });
     if (erro) return res.status(400).json({ message: erro });

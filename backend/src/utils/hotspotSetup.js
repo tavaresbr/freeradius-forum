@@ -1,8 +1,8 @@
 const { RouterOSAPI } = require("node-routeros");
 require("./routerosPatch"); // !empty do RouterOS 7 (ver utils/routerosPatch.js)
 const { lerDoRoteador, paraORoteador } = require("./textoRouterOS"); // a lib fala win1252; o RouterOS guarda UTF-8
-const { calcularRede, validarPool, redesSobrepoem } = require("./redeHotspot");
-const { HOTSPOT_PADROES, DNS_SEGURO, BRIDGE_HOTSPOT, ON_LOGOUT_HOTSPOT, scriptOnLogout, BLOCK_REDIRECT, LOG_CONEXOES } = require("../constants/hotspotDefaults");
+const { calcularRede, validarPool, redesSobrepoem, ipParaInt, intParaIp } = require("./redeHotspot");
+const { HOTSPOT_PADROES, DNS_SEGURO, BRIDGE_HOTSPOT, ON_LOGOUT_HOTSPOT, scriptOnLogout, BLOCK_REDIRECT, LOG_CONEXOES, BLOQUEIO_GERENCIA } = require("../constants/hotspotDefaults");
 
 const NOME_PORTA_VALIDO = /^[A-Za-z0-9._-]{1,32}$/;
 const TIPOS_PORTA_BRIDGE = /^(ether|wlan|wifi)/i;
@@ -393,6 +393,47 @@ async function configurarLogConexoes({ ligar, network, print, write }) {
     return { status: "ok", message: "Log de conexoes desligado" };
   } catch (e) {
     return { status: "aviso", message: `Log de conexoes nao alterado: ${e.message}` };
+  }
+}
+
+/**
+ * Bloqueia a gerencia do roteador (Winbox/SSH/Telnet/FTP/API) para a rede do hotspot (nunca lanca, idempotente).
+ * Cria 1 regra `input drop` com o comentario fixo BLOQUEIO_GERENCIA.comentario, no TOPO da chain (antes de qualquer
+ * accept generico). Nao escreve se a leitura do firewall falhar, se a rede for desconhecida ou se ela se sobrepoe a
+ * faixa da VPN do painel (o servidor administra o roteador por la). Nunca remove nem altera regras alheias.
+ * `network` = rede do hotspot em CIDR (ex.: 10.5.50.0/24).
+ */
+async function configurarBloqueioGerencia({ network, print, write }) {
+  try {
+    const cidr = String(network || "").trim().match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+    const ip = cidr ? ipParaInt(cidr[1]) : null;
+    const pfx = cidr ? Number(cidr[2]) : NaN;
+    if (ip === null || !(pfx >= 8 && pfx <= 30)) {
+      return { status: "aviso", message: "Rede do hotspot desconhecida; bloqueio da gerencia nao aplicado." };
+    }
+    const mascara = (0xffffffff << (32 - pfx)) >>> 0;
+    const rede = (ip & mascara) >>> 0;
+    const fim = (rede | (~mascara >>> 0)) >>> 0;
+    const vpn = ipParaInt(BLOQUEIO_GERENCIA.vpn.split("/")[0]);
+    if (vpn !== null && rede <= vpn + 255 && vpn <= fim) {
+      return { status: "aviso", message: "A rede do hotspot se sobrepoe a faixa da VPN; bloqueio da gerencia nao aplicado." };
+    }
+    network = `${intParaIp(rede)}/${pfx}`; // sempre o endereco de rede (o fallback do assistente pode vir como IP do gateway)
+    const regras = await print("/ip/firewall/filter/print");
+    if (!Array.isArray(regras)) return { status: "aviso", message: "Nao foi possivel ler o firewall; bloqueio da gerencia nao alterado." };
+    if (regras.some((r) => r.comment === BLOQUEIO_GERENCIA.comentario)) return { status: "ok", message: "Bloqueio da gerencia ja estava ativo" };
+    const args = [
+      "=chain=input", "=action=drop", "=protocol=tcp", `=dst-port=${BLOQUEIO_GERENCIA.portas}`,
+      `=src-address=${network}`, `=comment=${BLOQUEIO_GERENCIA.comentario}`,
+    ];
+    try {
+      await write("/ip/firewall/filter/add", [...args, "=place-before=0"]);
+    } catch (_) {
+      await write("/ip/firewall/filter/add", args); // sem posicao (firewall vazio): vai ao fim
+    }
+    return { status: "ok", message: `Bloqueio da gerencia do roteador criado (portas ${BLOQUEIO_GERENCIA.portas} para ${network})` };
+  } catch (e) {
+    return { status: "aviso", message: `Bloqueio da gerencia nao aplicado: ${e.message}` };
   }
 }
 
@@ -848,6 +889,12 @@ async function configurarHotspot(mikrotik, portal, systemDomain, config = {}, em
       addStep("log_conexoes", l.status, l.message);
     }
 
+    // === 7d. Bloqueio da gerencia do roteador para os clientes do Wi-Fi (sempre; idempotente) ===
+    {
+      const g = await configurarBloqueioGerencia({ network, print: safePrint, write: safeWrite });
+      addStep("bloqueio_gerencia", g.status, g.message);
+    }
+
     // === 8. Masquerade (NAT) ===
     try {
       const natRules = await safePrint("/ip/firewall/nat/print");
@@ -1233,6 +1280,27 @@ async function aplicarPadroesHotspot(mikrotik, criarConexao = (opcoes) => new Ro
       }
     });
 
+    // Bloqueia a gerencia do roteador (Winbox/SSH/API) para a rede do hotspot. A rede vem de /ip hotspot -> interface
+    // -> /ip address; sem como descobrir com seguranca (leitura falha, varios IPs, rede invalida) nao escreve.
+    await aplicar("bloqueio gerencia", async () => {
+      const servers = await conn.write("/ip/hotspot/print").catch(() => null);
+      const enderecos = await conn.write("/ip/address/print").catch(() => null);
+      if (!Array.isArray(servers) || !Array.isArray(enderecos)) throw new Error("nao consegui ler o hotspot/enderecos");
+      const ifaces = [...new Set(servers.map((h) => h.interface).filter(Boolean))];
+      if (!ifaces.length) return; // sem hotspot server nao ha rede de clientes a proteger
+      if (ifaces.length !== 1) throw new Error("nao descobri a interface do hotspot com seguranca");
+      const doIf = enderecos.filter((a) => a.interface === ifaces[0] && a.address && String(a.disabled) !== "true");
+      if (doIf.length !== 1) throw new Error("a interface do hotspot nao tem exatamente 1 IP; bloqueio da gerencia nao aplicado");
+      const rede = calcularRede(doIf[0].address);
+      if (!rede.ok) throw new Error(rede.erro);
+      const r = await configurarBloqueioGerencia({
+        network: rede.network,
+        print: async (path) => { const l = await conn.write(path).catch(() => null); return Array.isArray(l) ? l : null; },
+        write: (path, args) => conn.write(path, args),
+      });
+      if (r.status !== "ok") throw new Error(r.message);
+    });
+
     return avisos.length
       ? { ok: false, mensagem: avisos.join(" | ") }
       : { ok: true, mensagem: "Padroes aplicados" };
@@ -1244,4 +1312,4 @@ async function aplicarPadroesHotspot(mikrotik, criarConexao = (opcoes) => new Ro
 }
 
 module.exports = {
-  garantirDnsDoHotspot, lerWifi, renomearWifi, validarSsid, garantirPaginasPadrao, ehInterfaceTunel, configurarHotspot, configurarOnLogout, configurarBlockRedirect, configurarLogConexoes, configurarDnsSeguro, prepararBridgeHotspot, verificarConfiguracaoHotspot, sanitizarBridge, configurarWifiAP, ehInterfaceWifi, resolveHotspotHtmlDir, aplicarPadroesHotspot };
+  garantirDnsDoHotspot, lerWifi, renomearWifi, validarSsid, garantirPaginasPadrao, ehInterfaceTunel, configurarHotspot, configurarOnLogout, configurarBlockRedirect, configurarLogConexoes, configurarBloqueioGerencia, configurarDnsSeguro, prepararBridgeHotspot, verificarConfiguracaoHotspot, sanitizarBridge, configurarWifiAP, ehInterfaceWifi, resolveHotspotHtmlDir, aplicarPadroesHotspot };

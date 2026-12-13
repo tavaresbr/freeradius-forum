@@ -59,3 +59,27 @@ test('controller: recusa esquema estranho, credencial na URL, vazio e nome que n
   assert.strictEqual((await controllerPermitido('nao-existe.exemplo.com', { ifaces, lookup: falha })).ok, false);
   assert.strictEqual((await controllerPermitido('vazio.exemplo.com', { ifaces, lookup: async () => [] })).ok, false);
 });
+
+// ---- IPv6 mapeado/embutido (varredura 2026-12) ----
+test('ipBloqueado: IPv4 mapeado em IPv6 (forma pontuada e hex) segue a politica do IPv4', () => {
+  for (const ip of ['::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:a9fe:a9fe', '0:0:0:0:0:ffff:7f00:1', '::7f00:1', '64:ff9b::7f00:1', '::', '::1', 'fe80::1', 'febf::1', 'ff02::1']) {
+    assert.strictEqual(ipBloqueado(ip, {}), true, ip);
+  }
+  for (const ip of ['::ffff:c0a8:101', '::ffff:10.8.0.3', 'fc00::1', 'fd12:3456::1', '2001:db8::1']) {
+    assert.strictEqual(ipBloqueado(ip, {}), false, ip);
+  }
+});
+
+test('ipBloqueado: IPv4 mapeado do proprio servidor tambem e recusado', () => {
+  const ifaces = { eth0: [{ address: '203.0.113.9', netmask: '255.255.255.0' }] };
+  assert.strictEqual(ipBloqueado('::ffff:cb00:7109', ifaces), true);
+});
+
+test('controllerPermitido: URL com IPv6 mapeado para loopback/metadados e recusada; AAAA mapeado idem', async () => {
+  for (const u of ['http://[::ffff:7f00:1]:8080/', 'http://[::ffff:a9fe:a9fe]/x', 'https://[::ffff:127.0.0.1]/', 'http://[::1]/', 'http://[fe80::1]/']) {
+    assert.strictEqual((await controllerPermitido(u, { ifaces: {} })).ok, false, u);
+  }
+  assert.strictEqual((await controllerPermitido('http://[::ffff:c0a8:101]/', { ifaces: {} })).ok, true);
+  const lookup = async () => [{ address: '::ffff:7f00:1', family: 6 }];
+  assert.strictEqual((await controllerPermitido('exemplo.com', { ifaces: {}, lookup })).ok, false);
+});

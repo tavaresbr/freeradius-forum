@@ -45,6 +45,14 @@ export default function Usuarios() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (form.senha && form.senha.length < 8) {
+      setErro("A senha deve ter pelo menos 8 caracteres");
+      return;
+    }
+    if (!editando && !form.senha) {
+      setErro("A senha deve ter pelo menos 8 caracteres");
+      return;
+    }
     try {
       const url = editando ? `/api/admins/${editando}` : "/api/admins";
       const method = editando ? "PUT" : "POST";
@@ -199,7 +207,10 @@ export default function Usuarios() {
                   className="w-full bg-[#0d1117] border border-gray-700 text-white px-3 py-2 rounded focus:outline-none focus:border-blue-500"
                   value={form.senha}
                   onChange={(e) => setForm({ ...form, senha: e.target.value })}
+                  minLength={8}
+                  required={!editando}
                 />
+                <p className="text-xs text-gray-400 mt-1">Mínimo de 8 caracteres.</p>
               </div>
               <div>
                 <label className="block text-sm mb-1">Perfil</label>

@@ -179,8 +179,8 @@ export default function Dashboard() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-4">
             <div className="relative col-span-2 lg:col-span-1 overflow-hidden rounded-painel bg-tinta p-5" style={{ color: "#fff" }}>
               <p className="text-sm font-semibold" style={{ color: "#8FB1C4" }}>Conectados agora</p>
-              <p className="mt-1 font-mono text-5xl font-bold tracking-tight" style={{ color: "#fff" }}>{(hoje?.conexoes ? hoje.conexoes.abertas : dados.radius.total_usuarios).toLocaleString("pt-BR")}</p>
-              <p className="mt-1 text-sm font-semibold" style={{ color: "#7FE0D2" }}>{hoje?.conexoes ? `${hoje.conexoes.novas_hoje} conexões novas hoje` : "usuários Radius cadastrados"}</p>
+              <p className="mt-1 font-mono text-5xl font-bold tracking-tight" style={{ color: "#fff" }}>{hoje?.conexoes ? Number(hoje.conexoes.abertas).toLocaleString("pt-BR") : "—"}</p>
+              <p className="mt-1 text-sm font-semibold" style={{ color: "#7FE0D2" }}>{hoje?.conexoes ? `${hoje.conexoes.novas_hoje} conexões novas hoje` : "contagem indisponível agora"}</p>
               <svg aria-hidden="true" className="absolute -right-8 -bottom-16" width="200" height="200" fill="none" stroke="#00A28F" strokeWidth="2"><circle cx="100" cy="100" r="26" /><circle cx="100" cy="100" r="58" opacity=".6" /><circle cx="100" cy="100" r="90" opacity=".3" /><circle cx="100" cy="100" r="5" fill="#00A28F" /></svg>
             </div>
             <div className="rounded-painel border border-nevoa-linha bg-white p-5">

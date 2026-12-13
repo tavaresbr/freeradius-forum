@@ -270,6 +270,8 @@ exports.resgatar = async (req, res) => {
     const mikrotikId = normalizarId(req.body?.mikrotik_id);
     const mac = normalizarMac(req.body?.mac);
     const ip = normalizarIp(req.body?.ip);
+    // MAC informado em formato invalido e' recusado (ausente continua valendo: o QR do cartao abre sem MAC)
+    if (req.body?.mac != null && String(req.body.mac).trim() !== "" && !mac) return res.status(400).json({ error: "MAC inválido" });
     if (!codigo || !mikrotikId) return res.status(400).json({ error: MSG_INVALIDO });
 
     const [[mtk]] = await db.execute("SELECT id, empresa_id, ip, end_hotspot FROM mikrotiks WHERE id = ?", [mikrotikId]);
@@ -319,36 +321,59 @@ exports.resgatar = async (req, res) => {
 
     const senha = gerarSenhaRadius();
     const tempoSegundos = plano.duracao_minutos * 60;
-    const rateLimit = `${plano.velocidade_up}M/${plano.velocidade_down}M`;
-    const upBps = Math.round(Number(plano.velocidade_up) * 1000000);
-    const downBps = Math.round(Number(plano.velocidade_down) * 1000000);
+    let extraSessao;
+    let gatewayInfo;
+    try {
+      const rateLimit = `${plano.velocidade_up}M/${plano.velocidade_down}M`;
+      const upBps = Math.round(Number(plano.velocidade_up) * 1000000);
+      const downBps = Math.round(Number(plano.velocidade_down) * 1000000);
 
-    await db.query("DELETE FROM radcheck WHERE username = ?", [username]);
-    await db.query("DELETE FROM radreply WHERE username = ?", [username]);
-    await db.query("DELETE FROM radusergroup WHERE username = ?", [username]);
-    await db.query(
-      `INSERT INTO radcheck (username, attribute, op, value)
-       VALUES (?, 'Cleartext-Password', ':=', ?), (?, 'Max-All-Session', ':=', ?), (?, 'Simultaneous-Use', ':=', '1')`,
-      [username, senha, username, String(tempoSegundos), username]
-    );
-    await db.query(
-      `INSERT INTO radreply (username, attribute, op, value)
-       VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?), (?, 'Session-Timeout', ':=', ?),
-              (?, 'WISPr-Bandwidth-Max-Up', ':=', ?), (?, 'WISPr-Bandwidth-Max-Down', ':=', ?)`,
-      [username, rateLimit, username, tempoSegundos, username, String(upBps), username, String(downBps)]
-    );
-    await db.query("INSERT INTO radusergroup (username, groupname) VALUES (?, ?)", [username, plano.id]);
-    await db.query(
-      `INSERT INTO radius_users (empresa_id, username, plano_id, nas_id, liberado_em)
-       VALUES (?, ?, ?, ?, NOW())
-       ON DUPLICATE KEY UPDATE plano_id = VALUES(plano_id), nas_id = VALUES(nas_id), liberado_em = NOW()`,
-      [empresaId, username, plano.id, mtk.id]
-    );
+      await db.query("DELETE FROM radcheck WHERE username = ?", [username]);
+      await db.query("DELETE FROM radreply WHERE username = ?", [username]);
+      await db.query("DELETE FROM radusergroup WHERE username = ?", [username]);
+      await db.query(
+        `INSERT INTO radcheck (username, attribute, op, value)
+         VALUES (?, 'Cleartext-Password', ':=', ?), (?, 'Max-All-Session', ':=', ?), (?, 'Simultaneous-Use', ':=', '1')`,
+        [username, senha, username, String(tempoSegundos), username]
+      );
+      await db.query(
+        `INSERT INTO radreply (username, attribute, op, value)
+         VALUES (?, 'Mikrotik-Rate-Limit', ':=', ?), (?, 'Session-Timeout', ':=', ?),
+                (?, 'WISPr-Bandwidth-Max-Up', ':=', ?), (?, 'WISPr-Bandwidth-Max-Down', ':=', ?)`,
+        [username, rateLimit, username, tempoSegundos, username, String(upBps), username, String(downBps)]
+      );
+      await db.query("INSERT INTO radusergroup (username, groupname) VALUES (?, ?)", [username, plano.id]);
+      await db.query(
+        `INSERT INTO radius_users (empresa_id, username, plano_id, nas_id, liberado_em)
+         VALUES (?, ?, ?, ?, NOW())
+         ON DUPLICATE KEY UPDATE plano_id = VALUES(plano_id), nas_id = VALUES(nas_id), liberado_em = NOW()`,
+        [empresaId, username, plano.id, mtk.id]
+      );
+
+      const extraSessao = await tratarSessaoAtiva({ username, mac, empresaId });
+      const gatewayInfo = await montarGatewayInfo({ mikrotik_id: mtk.id, empresa_id: empresaId, mac, username, duracaoSegundos: tempoSegundos });
+    } catch (errLiberar) {
+      // Algo falhou depois do claim: sem isto o voucher ficaria queimado (usado) sem acesso liberado.
+      // So desfaz o que ESTA requisicao reivindicou (id + status 'usado' + este username).
+      try {
+        await db.query("DELETE FROM radcheck WHERE username = ?", [username]);
+        await db.query("DELETE FROM radreply WHERE username = ?", [username]);
+        await db.query("DELETE FROM radusergroup WHERE username = ?", [username]);
+        await db.query("DELETE FROM radius_users WHERE username = ? AND empresa_id = ?", [username, empresaId]);
+        await db.query(
+          "UPDATE vouchers SET status = 'disponivel', usado_em = NULL, usado_mac = NULL, usado_ip = NULL, username = NULL WHERE id = ? AND empresa_id = ? AND status = 'usado' AND username = ?",
+          [v.id, empresaId, username]
+        );
+      } catch (errDesfazer) {
+        console.error("[vouchers] resgatar: falha ao devolver o voucher:", errDesfazer.message);
+      }
+      throw errLiberar;
+    }
 
     res.json({
       success: true, gateway, username, password: senha,
-      ...(await tratarSessaoAtiva({ username, mac, empresaId })),
-      gateway_info: await montarGatewayInfo({ mikrotik_id: mtk.id, empresa_id: empresaId, mac, username, duracaoSegundos: tempoSegundos }),
+      ...extraSessao,
+      gateway_info: gatewayInfo,
     });
   } catch (err) {
     console.error("[vouchers] resgatar:", err.message);

@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { HOTSPOT_PADROES, ON_LOGOUT_HOTSPOT, scriptOnLogout, BLOCK_REDIRECT, LOG_CONEXOES } = require('../../src/constants/hotspotDefaults');
-const { garantirDnsDoHotspot, aplicarPadroesHotspot, configurarWifiAP, ehInterfaceWifi, configurarDnsSeguro, prepararBridgeHotspot, sanitizarBridge, configurarOnLogout, configurarBlockRedirect, configurarLogConexoes, ehInterfaceTunel, verificarConfiguracaoHotspot } = require('../../src/utils/hotspotSetup');
+const { garantirDnsDoHotspot, aplicarPadroesHotspot, configurarWifiAP, ehInterfaceWifi, configurarDnsSeguro, prepararBridgeHotspot, sanitizarBridge, configurarOnLogout, configurarBlockRedirect, configurarLogConexoes, configurarBloqueioGerencia, ehInterfaceTunel, verificarConfiguracaoHotspot } = require('../../src/utils/hotspotSetup');
 
 function conexaoFalsa({ radius = [{ '.id': '*1', service: 'hotspot' }], falha = {}, naoConecta = false } = {}) {
   const chamadas = [];
@@ -773,4 +773,77 @@ test('aplicarPadroes: bloqueio da VPN nao repete, nao age sem wg-hotspot e leitu
   assert.strictEqual(falhou.ok, false);
   assert.match(falhou.mensagem, /firewall VPN/);
   assert.strictEqual(addsFirewall(conn).length, 0);
+});
+
+// ---- bloqueio da gerencia do roteador para a rede do hotspot (varredura 2026-12) ----
+function roteadorGerencia({ regras = [], leituraFalha = false } = {}) {
+  const escritas = [];
+  return {
+    escritas,
+    print: async (c) => (c === '/ip/firewall/filter/print' ? (leituraFalha ? null : regras) : []),
+    write: async (c, a = []) => { escritas.push({ c, a }); return []; },
+  };
+}
+
+test('bloqueio da gerencia: cria 1 regra input drop (21,22,23,8291,8728,8729) so para a rede do hotspot, no topo', async () => {
+  const r = roteadorGerencia();
+  const out = await configurarBloqueioGerencia({ network: '10.5.50.0/24', ...r });
+  assert.strictEqual(out.status, 'ok');
+  assert.strictEqual(r.escritas.length, 1);
+  const a = r.escritas[0].a;
+  assert.strictEqual(r.escritas[0].c, '/ip/firewall/filter/add');
+  for (const x of ['=chain=input', '=action=drop', '=protocol=tcp', '=dst-port=21,22,23,8291,8728,8729', '=src-address=10.5.50.0/24', '=comment=apex-bloqueia-gerencia', '=place-before=0']) assert.ok(a.includes(x), x);
+  assert.ok(!a.join(' ').includes('80,') && !/dst-port=[^ ]*\b(80|443)\b/.test(a.join(' ')));
+});
+
+test('bloqueio da gerencia: idempotente, normaliza IP do gateway para a rede e nao escreve sem leitura/rede/VPN', async () => {
+  let r = roteadorGerencia({ regras: [{ comment: 'apex-bloqueia-gerencia' }, { comment: 'regra alheia' }] });
+  await configurarBloqueioGerencia({ network: '10.5.50.0/24', ...r });
+  assert.strictEqual(r.escritas.length, 0);
+
+  r = roteadorGerencia();
+  await configurarBloqueioGerencia({ network: '10.5.50.1/24', ...r });
+  assert.ok(r.escritas[0].a.includes('=src-address=10.5.50.0/24'));
+
+  r = roteadorGerencia({ leituraFalha: true });
+  assert.strictEqual((await configurarBloqueioGerencia({ network: '10.5.50.0/24', ...r })).status, 'aviso');
+  assert.strictEqual(r.escritas.length, 0);
+
+  for (const rede of [undefined, 'lixo', '10.8.0.0/24', '10.8.0.5/16']) {
+    r = roteadorGerencia();
+    assert.strictEqual((await configurarBloqueioGerencia({ network: rede, ...r })).status, 'aviso', String(rede));
+    assert.strictEqual(r.escritas.length, 0);
+  }
+});
+
+test('aplicarPadroes: descobre a rede do hotspot (hotspot -> interface -> /ip address) e bloqueia a gerencia; ambiguidade nao escreve', async () => {
+  const montar = ({ servers, enderecos, regras = [] }) => {
+    const conn = conexaoFalsa();
+    const orig = conn.write;
+    conn.write = async (c, a = []) => {
+      if (c === '/ip/hotspot/print') { conn.chamadas.push({ caminho: c, args: a }); return servers; }
+      if (c === '/ip/address/print') { conn.chamadas.push({ caminho: c, args: a }); return enderecos; }
+      if (c === '/ip/firewall/filter/print') { conn.chamadas.push({ caminho: c, args: a }); return regras; }
+      return orig(c, a);
+    };
+    return conn;
+  };
+  let conn = montar({ servers: [{ '.id': '*1', interface: 'bridge-hotspot' }], enderecos: [{ interface: 'ether1', address: '192.168.1.2/24' }, { interface: 'bridge-hotspot', address: '10.5.50.1/23' }] });
+  const r = await aplicarPadroesHotspot(MK, () => conn);
+  assert.strictEqual(r.ok, true);
+  const adds = addsFirewall(conn);
+  assert.strictEqual(adds.length, 1);
+  assert.ok(adds[0].includes('=src-address=10.5.50.0/23'));
+  assert.ok(adds[0].includes('=comment=apex-bloqueia-gerencia'));
+
+  conn = montar({ servers: [{ '.id': '*1', interface: 'bridge-hotspot' }], enderecos: [{ interface: 'bridge-hotspot', address: '10.5.50.1/24' }, { interface: 'bridge-hotspot', address: '10.6.0.1/24' }] });
+  const amb = await aplicarPadroesHotspot(MK, () => conn);
+  assert.strictEqual(amb.ok, false);
+  assert.match(amb.mensagem, /bloqueio gerencia/);
+  assert.strictEqual(addsFirewall(conn).length, 0);
+});
+
+test('assistente chama o bloqueio da gerencia (sempre, idempotente)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../../src/utils/hotspotSetup.js'), 'utf8');
+  assert.ok(src.includes('configurarBloqueioGerencia({ network, print: safePrint, write: safeWrite })'));
 });

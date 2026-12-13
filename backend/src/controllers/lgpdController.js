@@ -23,6 +23,7 @@ exports.lgpdLogin = async (req, res) => {
     if (aceite === undefined || !mac) {
       return res.status(400).json({ message: "Dados obrigatórios faltando" });
     }
+    if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
 
     // CPF digitado no portal e' validado no servidor (digitos verificadores): a validacao do front
     // e' contornavel e CPF inventado vira cadastro/username RADIUS que ninguem pode reclamar.
@@ -34,6 +35,8 @@ exports.lgpdLogin = async (req, res) => {
       const [[mtk]] = await db.execute("SELECT empresa_id FROM mikrotiks WHERE id = ?", [mikrotik_id]);
       empresaId = mtk?.empresa_id || null;
     }
+    // Portal publico: sem empresa resolvida pelo equipamento, CPF/plano valeriam para QUALQUER empresa
+    if (!empresaId) return res.status(400).json({ message: "Requisição inválida" });
 
     // Campos obrigatorios configurados no Editor do portal (vale tambem no servidor)
     const erroCampos = validarCampos(await resolverCamposPortal({ mikrotikId: mikrotik_id, empresaId, tipoPortal: "lgpd" }), { nome, email, telefone });
@@ -449,12 +452,15 @@ exports.lgpdCadastro = async (req, res) => {
       return res.status(400).json({ message: "CPF e aceite são obrigatórios" });
     }
     if (!validarCPF(cpf)) return res.status(400).json({ message: "CPF inválido" });
+    if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
 
     let empresaId = null;
     if (mikrotik_id) {
       const [[mtk]] = await db.execute("SELECT empresa_id FROM mikrotiks WHERE id = ?", [mikrotik_id]);
       empresaId = mtk?.empresa_id || null;
     }
+    // Portal publico: sem empresa resolvida pelo equipamento, CPF/plano valeriam para QUALQUER empresa
+    if (!empresaId) return res.status(400).json({ message: "Requisição inválida" });
 
     // Campos obrigatorios configurados no Editor do portal (vale tambem no servidor)
     const erroCampos = validarCampos(await resolverCamposPortal({ mikrotikId: mikrotik_id, empresaId, tipoPortal: "lgpd" }), { nome, email, telefone });

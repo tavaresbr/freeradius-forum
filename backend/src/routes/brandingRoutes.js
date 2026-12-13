@@ -3,6 +3,7 @@ const fs = require("fs");
 const multer = require("multer");
 const auth = require("../middleware/auth");
 const authorize = require("../middleware/authorize");
+const exigeDonoPlataforma = require("../middleware/exigeDonoPlataforma");
 const c = require("../controllers/brandingController");
 const { arquivoConfere } = require("../utils/campanhaValidacao");
 
@@ -50,12 +51,12 @@ const uploadApple = uploadIcone("apple", "arquivo", { "image/png": ".png" },
   1024 * 1024, "O ícone do iPhone deve ser PNG (até 1 MB).");
 
 router.get("/", c.obter); // publico: landing/login/registro
-router.put("/", auth, authorize("super_admin"), c.atualizar);
-router.post("/logo", auth, authorize("super_admin"), uploadLogo, c.enviarLogo);
-router.delete("/logo", auth, authorize("super_admin"), c.removerLogo);
-router.post("/favicon", auth, authorize("super_admin"), uploadFavicon, c.enviarFavicon);
-router.delete("/favicon", auth, authorize("super_admin"), c.removerFavicon);
-router.post("/apple-icon", auth, authorize("super_admin"), uploadApple, c.enviarIconeApple);
-router.delete("/apple-icon", auth, authorize("super_admin"), c.removerIconeApple);
+router.put("/", auth, authorize("super_admin"), exigeDonoPlataforma, c.atualizar);
+router.post("/logo", auth, authorize("super_admin"), exigeDonoPlataforma, uploadLogo, c.enviarLogo);
+router.delete("/logo", auth, authorize("super_admin"), exigeDonoPlataforma, c.removerLogo);
+router.post("/favicon", auth, authorize("super_admin"), exigeDonoPlataforma, uploadFavicon, c.enviarFavicon);
+router.delete("/favicon", auth, authorize("super_admin"), exigeDonoPlataforma, c.removerFavicon);
+router.post("/apple-icon", auth, authorize("super_admin"), exigeDonoPlataforma, uploadApple, c.enviarIconeApple);
+router.delete("/apple-icon", auth, authorize("super_admin"), exigeDonoPlataforma, c.removerIconeApple);
 
 module.exports = router;

@@ -68,6 +68,7 @@ async function confirmarComCredencial(pagamentoId) {
           mac: pag.mac,
           ip: pag.ip,
           plano: pag.nome_plano,
+          plano_id: pag.plano_id || null,
           empresa_id: pag.empresa_id,
           cpf: pag.cpf || null,
           cliente_id: pag.cliente_id || null,

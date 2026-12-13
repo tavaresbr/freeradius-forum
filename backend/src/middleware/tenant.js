@@ -1,5 +1,5 @@
 const db = require('../../db');
-const { adminAtivoNaEmpresa } = require('../utils/sessaoAdmin');
+const { adminAtivoNaEmpresa, papelAtualNaEmpresa } = require('../utils/sessaoAdmin');
 
 module.exports = async (req, res, next) => {
   const user = req.user;
@@ -42,6 +42,10 @@ module.exports = async (req, res, next) => {
       if (!(await adminAtivoNaEmpresa(user.id, req.empresa_id))) {
         return res.status(401).json({ error: 'Sessão inválida. Faça login novamente.' });
       }
+      // Papel rebaixado/promovido no banco vale na hora (cache 60 s), nao so quando o token vencer.
+      // Nunca eleva a super_admin; sem papel conhecido mantem o do token.
+      const papel = await papelAtualNaEmpresa(user.id, req.empresa_id);
+      if (papel) req.user = { ...user, role: papel };
     } catch (err) {
       console.error('Erro ao validar sessão do admin (tenant):', err.message);
       return res.status(503).json({ error: 'Erro ao validar sessão' });
