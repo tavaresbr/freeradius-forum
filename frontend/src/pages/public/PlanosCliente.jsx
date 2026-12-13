@@ -35,6 +35,7 @@ export default function PlanosCliente() {
         const params = new URLSearchParams();
         if (mikrotikId) params.set("mikrotik_id", mikrotikId);
         else if (empresaId) params.set("empresa_id", empresaId);
+        else return; // sem equipamento nem empresa a API recusa (nao lista planos de outras empresas)
 
         const res = await fetch(`/api/planos-publicos?${params.toString()}`);
         const data = await res.json();

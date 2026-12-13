@@ -57,4 +57,26 @@ function urlServidorSegura(url, env = process.env) {
   return u.protocol === "http:" && String(env.UPDATE_PERMITIR_HTTP || "").trim() === "1";
 }
 
-module.exports = { resumoPacote, chavePrivada, chavePublica, assinarPacote, verificarPacote, gerarPar, urlServidorSegura };
+/** UPDATE_EXIGIR_ASSINATURA=1 no .env do aluno: sem chave publica OU sem assinatura valida o apply aborta. */
+function exigirAssinatura(env = process.env) {
+  return String(env.UPDATE_EXIGIR_ASSINATURA || "").trim() === "1";
+}
+
+/**
+ * Decide o que fazer com a assinatura do pacote ANTES de gravar qualquer coisa.
+ * { ok, nivel: 'ok'|'aviso'|'erro', mensagem }. Com chave publica e' sempre fail-closed; sem chave so
+ * passa (com aviso) se UPDATE_EXIGIR_ASSINATURA nao estiver ligado.
+ */
+function conferirAssinatura(id, files, migrations, assinatura, env = process.env, padrao) {
+  const publica = padrao === undefined ? chavePublica(env) : chavePublica(env, padrao);
+  if (publica) {
+    if (verificarPacote(id, files, migrations, assinatura, publica)) return { ok: true, nivel: "ok", mensagem: "Assinatura do pacote conferida" };
+    return { ok: false, nivel: "erro", mensagem: "Pacote sem assinatura valida: nada foi aplicado" };
+  }
+  if (exigirAssinatura(env)) {
+    return { ok: false, nivel: "erro", mensagem: "UPDATE_EXIGIR_ASSINATURA=1 mas nao ha chave publica configurada (UPDATE_PUBLIC_KEY): nada foi aplicado" };
+  }
+  return { ok: true, nivel: "aviso", mensagem: "Sem chave publica configurada: assinatura do pacote NAO conferida" };
+}
+
+module.exports = { exigirAssinatura, conferirAssinatura, resumoPacote, chavePrivada, chavePublica, assinarPacote, verificarPacote, gerarPar, urlServidorSegura };

@@ -6,7 +6,7 @@ services:
       - PASSWORD_HASH=COLOQUE_O_HASH_AQUI
       - PORT=51821
       - WG_PORT=51820
-    image: ghcr.io/wg-easy/wg-easy
+    image: ghcr.io/wg-easy/wg-easy:14
     container_name: wg-easy
     restart: unless-stopped
     volumes:

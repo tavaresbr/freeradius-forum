@@ -31,6 +31,10 @@
   },
   "description": "",
   "overrides": {
-    "axios": "$axios"
+    "axios": "$axios",
+    "exceljs": {
+      "unzipper": "0.12.5"
+    },
+    "uuid": "$uuid"
   }
 }

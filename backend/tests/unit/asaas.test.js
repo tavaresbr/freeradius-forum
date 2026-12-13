@@ -156,7 +156,7 @@ function montarCartao({ cartaoLigado = true, resposta = { id: 'pay_card1', statu
       'src/utils/radiusPassword.js': { obterSenhaRadius: async () => null },
       'src/gateways/gatewayLiberacao.js': { montarGatewayInfo: async () => ({ tipo: 'mikrotik' }) },
       'src/utils/sessaoAtiva.js': { tratarSessaoAtiva: async () => ({}) },
-      'src/utils/leadUtils.js': { bloqueiaPagamentoAlheio: async () => false, MSG_PAGAMENTO_ALHEIO: 'x' },
+      'src/utils/leadUtils.js': { bloqueiaPagamentoAlheio: async () => false, MSG_PAGAMENTO_ALHEIO: 'x', planoEhInterno: () => false, macJaConectado: async () => false },
     },
   });
   return { mod, db, estado };

@@ -110,6 +110,16 @@ export function redirecionarHotspot(gateway, username, password, delayMs = 0, ga
 }
 
 /**
+ * Pagamento aprovado de um aparelho que JA esta conectado (acesso por MAC): o servidor so somou o
+ * tempo e NAO devolve senha (`ja_conectado`), entao nao ha login a fazer. So segue para o destino
+ * original (redirect_url) ou um endereco neutro que fecha o mini-browser do captive portal.
+ */
+export function concluirJaConectado(gatewayInfo = null, delayMs = 0) {
+  const ir = () => { window.location.href = urlSegura(gatewayInfo?.redirect_url, "http://neverssl.com"); };
+  if (delayMs > 0) setTimeout(ir, delayMs); else ir();
+}
+
+/**
  * Monta e submete um form POST (application/x-www-form-urlencoded) invisivel
  * pro endpoint browserauth do Omada. Precisa ser POST de navegador (nao fetch):
  * o controller responde com o redirect de sucesso do proprio portal.

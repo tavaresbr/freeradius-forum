@@ -1,6 +1,6 @@
 import { useParams, useSearchParams } from "react-router-dom";
 import React, { useEffect, useRef, useState } from "react";
-import { redirecionarHotspot, limparCpf } from "../../utils/hotspotRedirect";
+import { redirecionarHotspot, concluirJaConectado, limparCpf } from "../../utils/hotspotRedirect";
 import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 
@@ -78,6 +78,7 @@ export default function Pagamento() {
   // Shared state
   const [status, setStatus] = useState("idle");
   const [pagamentoAprovado, setPagamentoAprovado] = useState(false);
+  const [jaConectado, setJaConectado] = useState(false); // aparelho ja online: tempo somado, sem login
   // Acesso pago ja aberto em outro aparelho: aguarda o cliente decidir antes do login final
   const [sessaoAtiva, setSessaoAtiva] = useState(null);
   const [sessaoCancelada, setSessaoCancelada] = useState(false);
@@ -292,6 +293,13 @@ export default function Pagamento() {
         const url = `/api/pagamentos/status?pagamento_id=${mpPagamentoId}&mac=${encodeURIComponent(mac || "")}&ip=${encodeURIComponent(ip || "")}`;
         const res = await fetch(url);
         const data = await res.json();
+        if (data.status === "approved" && data.ja_conectado) {
+          setPagamentoAprovado(true);
+          setJaConectado(true);
+          limparPix(id, clienteId);
+          concluirJaConectado(data.gateway_info, 2500);
+          return;
+        }
         if (data.status === "approved" && data.gateway && data.username) {
           setPagamentoAprovado(true);
           limparPix(id, clienteId);
@@ -444,6 +452,12 @@ export default function Pagamento() {
       });
       const data = await res.json();
 
+      if (data.status === "approved" && data.ja_conectado) {
+        setPagamentoAprovado(true);
+        setJaConectado(true);
+        concluirJaConectado(data.gateway_info, 2500);
+        return;
+      }
       if (data.status === "approved" && data.gateway && data.username) {
         setPagamentoAprovado(true);
         if (data.requer_desconexao) { setSessaoAtiva(data); return; }
@@ -506,7 +520,7 @@ export default function Pagamento() {
         <div className="bg-white rounded-2xl shadow-lg p-8 text-center max-w-md">
           <div className="text-5xl mb-4">&#10004;</div>
           <h2 className="text-2xl font-bold text-green-700 mb-2">Pagamento Aprovado!</h2>
-          <p className="text-gray-600">Conectando voce a internet...</p>
+          <p className="text-gray-600">{jaConectado ? "Seu tempo foi adicionado. Voce ja esta conectado." : "Conectando voce a internet..."}</p>
           <div className="mt-4 animate-pulse text-sm text-gray-400">Redirecionando...</div>
         </div>
       </div>

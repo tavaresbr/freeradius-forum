@@ -6,7 +6,7 @@ const axios = require("axios");
 const { notificarLiberacao } = require("../services/whatsappNotify");
 const { upgradeSessaoCoA } = require("../utils/coa");
 const { gerarSenhaRadius, ehSenhaLegada } = require("../utils/radiusPassword");
-const { verificarSaldoRadius } = require("../utils/leadUtils");
+const { verificarSaldoRadius, macJaConectado } = require("../utils/leadUtils");
 
 async function obterInformacoes(req, res) {
   const { id } = req.params;
@@ -195,7 +195,11 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
         if (coaRes.ok) {
           const [mkUp] = await db.query("SELECT end_hotspot, ip FROM mikrotiks WHERE id = ? LIMIT 1", [p.mikrotik_id]);
           const gwUp = mkUp[0]?.end_hotspot || mkUp[0]?.ip || null;
-          const loginUrlUp = gwUp ? `http://${gwUp}/login?username=${username}&password=${senha}` : "";
+          // Username baseado no MAC (sem CPF) com sessao aberta: o MAC e' visivel no ar e vem do corpo da
+          // requisicao, entao a senha EXISTENTE nao sai daqui (nem na resposta nem no WhatsApp). O aparelho
+          // legitimo ja esta conectado; so o tempo/velocidade foram atualizados (CoA acima).
+          const jaConectado = await macJaConectado({ cpf: cpfNumeros, username });
+          const loginUrlUp = gwUp && !jaConectado ? `http://${gwUp}/login?username=${username}&password=${senha}` : "";
           notificarLiberacao({
             empresa_id: empresaIdFinal,
             portal_id: portal_id || null,
@@ -208,7 +212,7 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
             referencia_id: referencia_id || null,
             vars: {
               username,
-              password: senha,
+              password: jaConectado ? "" : senha,
               plano: p.nome,
               duracao: p.duracao_minutos,
               velocidade: `${p.velocidade_down}M/${p.velocidade_up}M`,
@@ -218,6 +222,7 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
           }).catch(err => console.warn("[liberarUsuario] notificarLiberacao (upgrade) falhou:", err.message));
           if (tempoRestante > 0) await estenderExpiracaoPagamentos({ empresaId: empresaIdFinal, cpfNumeros, mac, totalSegundos: tempoSegundos });
           console.log(`Upgrade sem reconexao (CoA) aplicado para ${username} -> plano ${plano}${tempoRestante ? ` (+${tempoRestante}s acumulados)` : ""}`);
+          if (jaConectado) return { username, password: null, ja_conectado: true, tempoAcumulado: tempoRestante };
           return { username, password: senha, tempoAcumulado: tempoRestante };
         }
         console.warn(`[liberarUsuario] CoA falhou para ${username} (${coaRes.reason || coaRes.error}); recriando usuario (reconexao).`);
