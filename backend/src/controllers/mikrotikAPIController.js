@@ -1,5 +1,5 @@
 const db = require("../../db");
-const { resolverUsername, nomesPossiveis, RE_PREFIXO } = require("../utils/usernameRadius");
+const { resolverUsername, nomesPossiveis, RE_PREFIXO, baseDe } = require("../utils/usernameRadius");
 const { RouterOSAPI } = require("node-routeros");
 require("../utils/routerosPatch"); // !empty do RouterOS 7 (ver utils/routerosPatch.js)
 const axios = require("axios");
@@ -131,14 +131,24 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
       [username]
     );
     if (sessAtiva.length > 0) {
+      // Username por MAC (sem CPF) com sessao aberta: o MAC vem do corpo da requisicao e e' visivel no ar,
+      // entao a senha EXISTENTE nunca sai daqui e NUNCA e' trocada por uma que seria devolvida a quem pagou
+      // (grilagem: pagar com o MAC de outra pessoa). Vale tambem quando o CoA falha (Omada External RADIUS,
+      // Grandstream, roteador sem resposta): so tempo/velocidade sao atualizados, a senha fica como esta.
+      const jaConectado = await macJaConectado({ cpf: cpfNumeros, username });
       try {
         // Senha: mantem a do trial/ciclo atual (o navegador do cliente ja a recebeu e
         // a sessao esta ativa). Se ausente ou legada (== username), grava uma nova.
+        // Username por MAC: senha legada tambem = a base do username (MAC cru, de antes do prefixo da
+        // empresa). A nova senha aleatoria NAO e' devolvida (o aparelho ja esta conectado; recebe a
+        // nova no proximo fluxo do portal, que regrava as credenciais).
         const [pwRow] = await db.query(
           "SELECT value FROM radcheck WHERE username = ? AND attribute = 'Cleartext-Password' LIMIT 1",
           [username]
         );
-        if (pwRow.length > 0 && !ehSenhaLegada(username, pwRow[0].value)) {
+        const legada = pwRow.length > 0 && (ehSenhaLegada(username, pwRow[0].value)
+          || (jaConectado && ehSenhaLegada(baseDe(username, empresaIdFinal), pwRow[0].value)));
+        if (pwRow.length > 0 && !legada) {
           senha = String(pwRow[0].value);
         } else {
           senha = gerarSenhaRadius();
@@ -195,10 +205,6 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
         if (coaRes.ok) {
           const [mkUp] = await db.query("SELECT end_hotspot, ip FROM mikrotiks WHERE id = ? LIMIT 1", [p.mikrotik_id]);
           const gwUp = mkUp[0]?.end_hotspot || mkUp[0]?.ip || null;
-          // Username baseado no MAC (sem CPF) com sessao aberta: o MAC e' visivel no ar e vem do corpo da
-          // requisicao, entao a senha EXISTENTE nao sai daqui (nem na resposta nem no WhatsApp). O aparelho
-          // legitimo ja esta conectado; so o tempo/velocidade foram atualizados (CoA acima).
-          const jaConectado = await macJaConectado({ cpf: cpfNumeros, username });
           const loginUrlUp = gwUp && !jaConectado ? `http://${gwUp}/login?username=${username}&password=${senha}` : "";
           notificarLiberacao({
             empresa_id: empresaIdFinal,
@@ -225,8 +231,38 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
           if (jaConectado) return { username, password: null, ja_conectado: true, tempoAcumulado: tempoRestante };
           return { username, password: senha, tempoAcumulado: tempoRestante };
         }
+        if (jaConectado) {
+          // CoA falhou, mas os atributos ja estao gravados (senha preservada): nao cai na re-liberacao
+          // (que apagaria radcheck e geraria senha nova). O tempo vale na proxima autenticacao / fim da
+          // sessao atual; nada de senha na resposta nem no WhatsApp.
+          console.warn(`[liberarUsuario] CoA falhou para ${username} (${coaRes.reason || coaRes.error}); acesso por MAC ja conectado: senha preservada, so tempo/velocidade atualizados.`);
+          notificarLiberacao({
+            empresa_id: empresaIdFinal,
+            portal_id: portal_id || null,
+            mikrotik_id: p.mikrotik_id,
+            telefone: telefone || null,
+            cliente_id: cliente_id || null,
+            cpf: cpfNumeros || null,
+            mac: mac || null,
+            contexto_tipo: contexto_tipo || "upgrade",
+            referencia_id: referencia_id || null,
+            vars: {
+              username,
+              password: "",
+              plano: p.nome,
+              duracao: p.duracao_minutos,
+              velocidade: `${p.velocidade_down}M/${p.velocidade_up}M`,
+              login_url: "",
+              cpf: "",
+            },
+          }).catch(err => console.warn("[liberarUsuario] notificarLiberacao (upgrade sem CoA) falhou:", err.message));
+          if (tempoRestante > 0) await estenderExpiracaoPagamentos({ empresaId: empresaIdFinal, cpfNumeros, mac, totalSegundos: tempoSegundos });
+          return { username, password: null, ja_conectado: true, tempoAcumulado: tempoRestante };
+        }
         console.warn(`[liberarUsuario] CoA falhou para ${username} (${coaRes.reason || coaRes.error}); recriando usuario (reconexao).`);
       } catch (upErr) {
+        // MAC ja conectado: nunca cai no fluxo normal (trocaria a senha de quem esta conectado).
+        if (jaConectado) throw upErr;
         console.warn(`[liberarUsuario] upgrade sem reconexao falhou para ${username}: ${upErr.message}; caindo pro fluxo normal.`);
       }
     }
