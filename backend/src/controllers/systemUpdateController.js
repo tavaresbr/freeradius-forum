@@ -8,7 +8,7 @@ const path = require("path");
 const fs = require("fs");
 const axios = require("axios");
 const { criarBackupInterno } = require("./systemBackupController.internal");
-const { chavePublica, verificarPacote, urlServidorSegura } = require("../utils/assinaturaUpdate");
+const { conferirAssinatura, urlServidorSegura } = require("../utils/assinaturaUpdate");
 
 const PROJECT_ROOT = "/var/www/hotspot";
 
@@ -167,15 +167,12 @@ async function aplicarAtualizacao(req, res) {
     const migrations = Array.isArray(packageData.migrations) ? packageData.migrations : [];
 
     // --- Assinatura do pacote: confere ANTES de gravar arquivo ou rodar SQL ---
-    const publica = chavePublica();
-    if (publica) {
-      if (!verificarPacote(update_id, files, migrations, packageData.assinatura, publica)) {
-        await logApply(update_id, "assinatura", "erro", "Pacote sem assinatura valida: nada foi aplicado");
-        throw new Error("Pacote de atualização sem assinatura válida. Nada foi aplicado.");
-      }
-      await logApply(update_id, "assinatura", "ok", "Assinatura do pacote conferida");
-    } else {
-      await logApply(update_id, "assinatura", "aviso", "Sem chave publica configurada: assinatura do pacote NAO conferida");
+    const conf = conferirAssinatura(update_id, files, migrations, packageData.assinatura);
+    await logApply(update_id, "assinatura", conf.nivel, conf.mensagem);
+    if (!conf.ok) {
+      throw new Error(conf.nivel === "erro" && /EXIGIR/.test(conf.mensagem)
+        ? "Atualização recusada: UPDATE_EXIGIR_ASSINATURA=1 e não há chave pública configurada. Nada foi aplicado."
+        : "Pacote de atualização sem assinatura válida. Nada foi aplicado.");
     }
     await logApply(
       update_id,

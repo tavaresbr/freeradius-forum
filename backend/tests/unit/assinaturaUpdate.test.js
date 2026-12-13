@@ -49,3 +49,24 @@ test('servidor de atualizacao: so https (http so com UPDATE_PERMITIR_HTTP=1)', (
   assert.strictEqual(a.urlServidorSegura('http://10.0.0.5:3001', { UPDATE_PERMITIR_HTTP: '1' }), true);
   for (const u of ['', 'ftp://x', 'mestre.exemplo.com', 'https://user:senha@mestre.exemplo.com', null]) assert.strictEqual(a.urlServidorSegura(u, {}), false, String(u));
 });
+
+test('UPDATE_EXIGIR_ASSINATURA: sem chave publica aborta; sem exigir segue com aviso (padrao antigo)', () => {
+  const r1 = a.conferirAssinatura('u-1', files, migrations, 'x', { UPDATE_EXIGIR_ASSINATURA: '1' }, '');
+  assert.strictEqual(r1.ok, false);
+  assert.match(r1.mensagem, /nada foi aplicado/);
+  const r2 = a.conferirAssinatura('u-1', files, migrations, undefined, {}, '');
+  assert.deepStrictEqual([r2.ok, r2.nivel], [true, 'aviso']);
+  assert.strictEqual(a.exigirAssinatura({ UPDATE_EXIGIR_ASSINATURA: '1' }), true);
+  assert.strictEqual(a.exigirAssinatura({ UPDATE_EXIGIR_ASSINATURA: '0' }), false);
+});
+
+test('com chave publica configurada e fail-closed (com ou sem UPDATE_EXIGIR_ASSINATURA)', () => {
+  const ass = a.assinarPacote('u-2', files, migrations, privada);
+  const env = { UPDATE_PUBLIC_KEY: par.publica };
+  assert.strictEqual(a.conferirAssinatura('u-2', files, migrations, ass, env).ok, true);
+  for (const e of [env, { ...env, UPDATE_EXIGIR_ASSINATURA: '1' }]) {
+    assert.strictEqual(a.conferirAssinatura('u-2', files, migrations, undefined, e).ok, false);
+    assert.strictEqual(a.conferirAssinatura('u-2', files, migrations, 'lixo', e).ok, false);
+    assert.strictEqual(a.conferirAssinatura('u-3', files, migrations, ass, e).ok, false);
+  }
+});

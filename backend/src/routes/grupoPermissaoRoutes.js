@@ -20,7 +20,8 @@ router.use((req, res, next) => (["GET", "HEAD", "OPTIONS"].includes(req.method) 
 router.get("/modulos", listarModulos);
 router.get("/", listarGrupos);
 router.post("/", criarGrupo);
-router.get("/admins/todos", listarTodosAdmins);
+// Lista admins de TODAS as empresas: so o dono da plataforma (leitura tambem).
+router.get("/admins/todos", exigeDonoPlataforma, listarTodosAdmins);
 router.get("/admin/:adminId/permissoes", obterPermissoesAdmin);
 router.get("/:id", obterGrupo);
 router.put("/:id", atualizarGrupo);

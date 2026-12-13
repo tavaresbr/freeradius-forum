@@ -51,8 +51,8 @@ test('SQL resolve a empresa tambem pelo prefixo (validando que a empresa existe)
   await job(db)();
   const q = conn.calls.find((c) => /FROM radacct ra/.test(c.sql));
   assert.match(q.sql, /LEFT JOIN empresas ep/);
-  assert.match(q.sql, /COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id\) AS empresa_id/);
-  assert.match(q.sql, /ll\.empresa_id = COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id\)/);
+  assert.match(q.sql, /COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id\) AS empresa_id/);
+  assert.match(q.sql, /ll\.empresa_id = COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id\)/);
 });
 
 test('linha sem empresa resolvida e' + " ignorada com aviso; resolvida e gravada com CPF so se valido", async () => {
@@ -72,4 +72,17 @@ test('linha sem empresa resolvida e' + " ignorada com aviso; resolvida e gravada
   const ins = conn.calls.filter((c) => /INSERT INTO connection_logs/.test(c.sql));
   assert.strictEqual(ins[0].params[3], null);            // telefone: CPF NULL
   assert.strictEqual(ins[1].params[3], '52998224725');   // CPF valido
+});
+
+test('ultimo recurso: empresa pelo MAC so quando UMA empresa tem lead com ele (ordem das outras formas intacta)', async () => {
+  const conn = fakeConn([]);
+  const db = criarDb(); db.getConnection = async () => conn;
+  await job(db)();
+  const q = conn.calls.find((c) => /FROM radacct ra/.test(c.sql));
+  assert.match(q.sql, /COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id\) AS empresa_id/);
+  assert.match(q.sql, /HAVING COUNT\(DISTINCT empresa_id\) = 1/);
+  assert.match(q.sql, /ll\.empresa_id = COALESCE\(m\.empresa_id, ru\.empresa_id, ep\.id, lm\.empresa_id\)/);
+  assert.match(q.sql, /UPPER\(REPLACE\(REPLACE\(ra\.callingstationid/);
+  // lm vem depois das formas anteriores no COALESCE (nunca antes)
+  assert.ok(q.sql.indexOf('ep.id, lm.empresa_id') > q.sql.indexOf('m.empresa_id, ru.empresa_id'));
 });

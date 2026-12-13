@@ -415,6 +415,11 @@ WG_PANEL_PORT=${WG_PANEL_PORT}
 # Sistema de Atualizacoes OTA
 UPDATE_SERVER_URL=https://glpi.forumtelecom.com.br
 EOF
+# Se o pacote ja traz a chave publica de assinatura das atualizacoes, exige assinatura valida no apply.
+# (Sem chave no pacote nao grava: exigir sem chave bloquearia toda atualizacao.)
+if grep -Eq 'UPDATE_PUBLIC_KEY: *"[^"]+"' src/constants/updatePublicKey.js 2>/dev/null; then
+  echo "UPDATE_EXIGIR_ASSINATURA=1" >> .env
+fi
 chmod 600 .env
 echo "  .env gerado (permissao 600)"
 
@@ -577,7 +582,7 @@ services:
       - PORT=__WG_PANEL_PORT__
       - WEBUI_HOST=127.0.0.1
       - WG_PORT=__WG_VPN_PORT__
-    image: ghcr.io/wg-easy/wg-easy
+    image: ghcr.io/wg-easy/wg-easy:14
     container_name: wg-easy
     restart: unless-stopped
     volumes:
@@ -595,7 +600,7 @@ services:
       - PASSWORD_HASH=__WG_HASH__
       - PORT=__WG_PANEL_PORT__
       - WG_PORT=__WG_VPN_PORT__
-    image: ghcr.io/wg-easy/wg-easy
+    image: ghcr.io/wg-easy/wg-easy:14
     container_name: wg-easy
     restart: unless-stopped
     ports:
