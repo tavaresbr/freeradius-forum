@@ -17,6 +17,8 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '..', '.env') });
 const db = require('../../db');
 const { parseCalledStationId, aprenderAccessPoint } = require('../utils/apInfo');
+const { baseDe } = require('../utils/usernameRadius');
+const { validarCPF } = require('../utils/cpf');
 
 const EPOCH = '1970-01-01 00:00:00';
 
@@ -53,6 +55,14 @@ async function completarApDosLeads(conn, desdeDias = 1) {
   }
 }
 
+// CPF do relatorio: so se o username (sem o prefixo e<empresa>_) sao 11 digitos E um CPF valido. Telefone (portal
+// Lead), MAC, e-mail ou voucher nunca viram CPF; nesses casos usa o CPF do lead (por MAC) ou fica NULL.
+function cpfDoUsername(username, leadCpf) {
+  const base = baseDe(username);
+  if (/^\d{11}$/.test(base) && validarCPF(base)) return base;
+  return leadCpf || null;
+}
+
 async function syncConnectionLogs() {
   const conn = await db.getConnection();
 
@@ -83,7 +93,7 @@ async function syncConnectionLogs() {
       `SELECT
         ra.acctuniqueid,
         ra.username,
-        COALESCE(m.empresa_id, ru.empresa_id) AS empresa_id,
+        COALESCE(m.empresa_id, ru.empresa_id, ep.id) AS empresa_id,
         ll.cpf AS lead_cpf,
         ra.callingstationid AS mac,
         ra.calledstationid,
@@ -105,12 +115,17 @@ async function syncConnectionLogs() {
          FROM radius_users
          GROUP BY username
       ) ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci
+      -- 3a forma de achar a empresa (Omada/Grandstream cujo acesso ja foi apagado): prefixo e<id>_ do username,
+      -- valendo so se a empresa existe (empresa_id e FK).
+      LEFT JOIN empresas ep
+        ON ra.username COLLATE utf8mb4_unicode_ci REGEXP '^e[0-9]+_'
+       AND ep.id = CAST(SUBSTRING_INDEX(SUBSTRING(ra.username, 2), '_', 1) AS UNSIGNED)
       LEFT JOIN (
          SELECT mac, empresa_id, MAX(cpf) AS cpf
          FROM leads
          GROUP BY mac, empresa_id
       ) ll ON ll.mac COLLATE utf8mb4_unicode_ci = ra.callingstationid COLLATE utf8mb4_unicode_ci
-          AND ll.empresa_id = COALESCE(m.empresa_id, ru.empresa_id)
+          AND ll.empresa_id = COALESCE(m.empresa_id, ru.empresa_id, ep.id)
       WHERE COALESCE(ra.acctupdatetime, ra.acctstoptime, ra.acctstarttime) > ?
       ORDER BY sort_key ASC
       LIMIT 5000`,
@@ -127,6 +142,7 @@ async function syncConnectionLogs() {
     let maxCursor = cursor;
     let inseridas = 0;
     let ignoradas = 0;
+    const ignoradasIds = [];
     const apsAprendidos = new Set(); // dedupe do upsert em access_points nesta rodada
 
     for (const row of rows) {
@@ -138,12 +154,12 @@ async function syncConnectionLogs() {
       // (o cursor ainda avanca, entao nao trava o job).
       if (!row.empresa_id) {
         ignoradas++;
+        if (ignoradasIds.length < 10) ignoradasIds.push(row.acctuniqueid);
         continue;
       }
 
-      // CPF: o username JA e o CPF quando tem 11 digitos (tirando o prefixo e<empresa>_); senao fallback no lead.
-      const usernameDigits = String(row.username || '').replace(/^e\d+_/, '').replace(/\D/g, '');
-      const cpf = /^\d{11}$/.test(usernameDigits) ? usernameDigits : (row.lead_cpf || null);
+      // CPF: so se o username (sem o prefixo e<empresa>_) for um CPF valido; senao o lead por MAC ou NULL.
+      const cpf = cpfDoUsername(row.username, row.lead_cpf);
 
       // AP de origem: Omada/UniFi mandam "MAC-DO-AP:SSID" no calledstationid;
       // MikroTik manda o nome do server hotspot (cai no campo ssid).
@@ -208,6 +224,12 @@ async function syncConnectionLogs() {
     const leadsAtualizados = await completarApDosLeads(conn);
     if (leadsAtualizados) console.log(`[syncConnectionLogs] AP/SSID completados em ${leadsAtualizados} cadastro(s).`);
 
+    if (ignoradas > 0) {
+      // O cursor avanca mesmo assim (travar nele pararia o job para sempre); o radacct nao e apagado, entao da
+      // para reprocessar a mao. Sessao aberta que ainda recebe interim-update volta a ser tentada sozinha.
+      console.warn(`[syncConnectionLogs] ${ignoradas} sessao(oes) sem empresa identificavel (acctuniqueid: ${ignoradasIds.join(', ')}).`);
+    }
+
     console.log(`[syncConnectionLogs] Processadas ${inseridas}, ignoradas ${ignoradas}. Cursor -> ${maxCursor}`);
     return { synced: inseridas, ignored: ignoradas, cursor: maxCursor };
   } catch (err) {
@@ -220,6 +242,7 @@ async function syncConnectionLogs() {
 
 module.exports = syncConnectionLogs;
 module.exports.completarApDosLeads = completarApDosLeads;
+module.exports.cpfDoUsername = cpfDoUsername;
 
 // Run directly
 if (require.main === module) {

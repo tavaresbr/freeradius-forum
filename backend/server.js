@@ -661,6 +661,7 @@ app.get("/hotspot/redirect/:mikrotikId", async (req, res) => {
 const cron = require('node-cron');
 const syncConnectionLogs = require('./src/jobs/syncConnectionLogs');
 const limpaSessoesOrfas = require('./src/jobs/limpaSessoesOrfas');
+const verificaExpiracoes = require('./src/jobs/verificaExpiracoes');
 
 // Sincronizar logs de conexão do RADIUS (Marco Civil) a cada 5 minutos
 cron.schedule('*/5 * * * *', () => {
@@ -678,6 +679,12 @@ cron.schedule('20 */6 * * *', () => {
 // Fechar sessoes orfas do radacct a cada 5 minutos (destrava Simultaneous-Use=1)
 cron.schedule('*/5 * * * *', () => {
   limpaSessoesOrfas().catch(err => console.error('[CRON] Erro limpaSessoesOrfas:', err));
+});
+
+// Expirar pagamentos vencidos (marca 'expirado' por id e remove o acesso so se o cliente nao tem outro
+// pagamento vigente nem saldo no RADIUS) + limpar acessos temporarios pix. Trava emExecucao dentro do job.
+cron.schedule('*/5 * * * *', () => {
+  verificaExpiracoes().catch(err => console.error('[CRON] Erro verificaExpiracoes:', err));
 });
 
 // Polling de sessoes UniFi -> connection_logs (Marco Civil). O accounting RADIUS

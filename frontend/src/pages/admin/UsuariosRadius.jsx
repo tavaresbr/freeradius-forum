@@ -111,7 +111,6 @@ const UsuariosRadius = () => {
               <thead className="bg-[#151821]">
                 <tr>
                   <th className="px-4 py-2 text-left">Usuário</th>
-                  <th className="px-4 py-2 text-left">Senha</th>
                   <th className="px-4 py-2 text-left">Plano</th>
                   <th className="px-4 py-2 text-left">NAS</th>
                   <th className="px-4 py-2 text-left">Ações</th>
@@ -121,7 +120,6 @@ const UsuariosRadius = () => {
                 {usuarios.map((u, idx) => (
                   <tr key={idx} className="border-t border-gray-800">
                     <td className="px-4 py-2"><span className="dado-sensivel">{u.username}</span></td>
-                    <td className="px-4 py-2"><span className="dado-sensivel">{u.value}</span></td>
                     <td className="px-4 py-2">{u.plano || '-'}</td>
                     <td className="px-4 py-2"><span className="dado-sensivel">{u.nas || '-'}</span></td>
                     <td className="px-4 py-2">

@@ -1,5 +1,6 @@
 const db = require("../../db");
 const { acharAcessoPorLogin } = require("../utils/usernameRadius");
+const { normalizarMac } = require("../utils/entradaSegura");
 const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
 const loginTentativas = require("../utils/loginTentativas");
 const { ehSenhaLegada } = require("../utils/radiusPassword");
@@ -15,6 +16,7 @@ exports.login = async (req, res) => {
   if (!usernameRaw || !passwordRaw || !mikrotik_id) {
     return res.status(400).json({ message: "Usuário, senha ou mikrotik não informados" });
   }
+  if (req.body.mac && !normalizarMac(req.body.mac)) return res.status(400).json({ message: "MAC inválido" });
 
   // Tolerancia a formatacao: usuario digita o CPF com pontos/traco ou cola a
   // credencial do WhatsApp com espaco, mas o radcheck guarda o CPF limpo.

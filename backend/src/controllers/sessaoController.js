@@ -1,5 +1,6 @@
 const db = require("../../db");
-const { acharAcessoPorLogin, baseDe, resolverUsername } = require("../utils/usernameRadius");
+const { acharAcessoPorLogin, baseDe, resolverUsername, baseDoClienteValida } = require("../utils/usernameRadius");
+const { normalizarMac } = require("../utils/entradaSegura");
 const { validarCPF } = require("../utils/cpf");
 const { normalizarDataNascimento } = require("../utils/dataNascimento");
 const { conferirDataNascimento, verificarLeadExistente, usernamePertenceAoLead, podeReceberCredenciais, acessoEhGratis, dispositivoJaUsouAcesso } = require("../utils/leadUtils");
@@ -44,6 +45,7 @@ async function desconectarPorSenha(req, res) {
   if (typeof usernameRaw !== "string" || typeof passwordRaw !== "string" || !usernameRaw || !passwordRaw) {
     return res.status(400).json({ message: "Informe usuário e senha" });
   }
+  if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
 
   const mtkId = Number(mikrotik_id);
   let empresaId = null;
@@ -90,6 +92,7 @@ exports.desconectarAnterior = async (req, res) => {
     if (typeof cpf !== "string" || !validarCPF(cpf) || !dataIso || typeof usernameInformado !== "string" || !usernameInformado) {
       return res.status(400).json({ message: "Informe CPF, data de nascimento e usuário válidos" });
     }
+    if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
 
     const mtkId = Number(mikrotik_id);
     let empresaId = null;
@@ -110,6 +113,8 @@ exports.desconectarAnterior = async (req, res) => {
     // O portal manda o username REAL (e<empresa>_<base>, ou o antigo sem prefixo): confere a base
     // contra o titular e recalcula o nome real desta empresa (nunca age no acesso de outra).
     const usernameBase = baseDe(usernameInformado, empresaId);
+    // Base de outra empresa (e<n>_...) nunca vale: resolverUsername a trataria como reservada
+    if (!baseDoClienteValida(usernameBase)) return res.status(403).json({ message: "Usuário não pertence a este cadastro." });
     const lead = await verificarLeadExistente(cpfLimpo, empresaId);
     if (usernameBase !== cpfLimpo && !(lead && usernamePertenceAoLead(lead, usernameBase))) {
       return res.status(403).json({ message: "Usuário não pertence a este cadastro." });

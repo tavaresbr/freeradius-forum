@@ -18,6 +18,18 @@ function idValido(empresaId) {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+/**
+ * Defesa em profundidade: uma BASE vinda do cliente (CPF, telefone, e-mail, MAC) nunca pode ter o
+ * formato reservado `e<n>_...` (e' o prefixo de empresa; aceitar a base "ja prefixada" deixaria o
+ * cliente apontar para o acesso de OUTRA empresa). Handlers publicos validam com esta funcao e
+ * respondem 400; `resolverUsername` tambem recusa (lanca BASE_RESERVADA) como rede de seguranca.
+ * NAO vale para username ja resolvido (vouchers.username, login por usuario/senha com o nome real
+ * colado: la a senha e' exigida e o caminho e' `acharAcessoPorLogin`/`comPrefixo`, nao esta funcao).
+ */
+function baseDoClienteValida(base) {
+  return !RE_PREFIXO.test(String(base == null ? "" : base).trim());
+}
+
 /** `e<empresa>_<base>`; sem empresa valida devolve a base (compatibilidade). */
 function comPrefixo(empresaId, base) {
   const id = idValido(empresaId);
@@ -60,8 +72,11 @@ async function resolverUsername(empresaId, base) {
   const id = idValido(empresaId);
   const b = String(base == null ? "" : base);
   if (!id || !b) return b;
-  const m = RE_PREFIXO.exec(b);
-  if (m && Number(m[1]) === id) return b; // ja veio com o prefixo desta empresa
+  if (!baseDoClienteValida(b)) {
+    const err = new Error("Base de username no formato reservado");
+    err.code = "BASE_RESERVADA";
+    throw err;
+  }
   if (await donaDoLegado(id, b)) return b;
   return comPrefixo(id, b);
 }
@@ -112,4 +127,4 @@ async function acharAcessoPorLogin(empresaId, digitados) {
   return null;
 }
 
-module.exports = { comPrefixo, temPrefixo, baseDe, resolverUsername, nomesPossiveis, acharAcessoPorLogin, donaDoLegado, RE_PREFIXO };
+module.exports = { baseDoClienteValida, comPrefixo, temPrefixo, baseDe, resolverUsername, nomesPossiveis, acharAcessoPorLogin, donaDoLegado, RE_PREFIXO };

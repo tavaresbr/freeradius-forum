@@ -31,7 +31,9 @@ router.post("/pix-trial", liberarPixTrial);
 // Rotas protegidas (admin)
 router.get("/aprovados", auth, tenant, exigeAssinatura, checkPermissao("pagamentos"), listarPagamentosAprovados);
 router.get("/todos", auth, tenant, exigeAssinatura, checkPermissao("pagamentos"), listarTodosPagamentos);
-// Libera acesso sem pagamento: exige permissao de CRIAR em pagamentos (POST).
-router.post("/liberar/:id", auth, tenant, exigeAssinatura, checkPermissao("pagamentos"), liberarManual);
+// Libera acesso SEM pagamento (acesso gratis de qualquer plano): so Administrador. O checkPermissao deriva a
+// acao do metodo HTTP (POST = 'criar'), e o Usuario Padrao TEM criar em 'pagamentos' (so nao tem excluir);
+// por isso usa o modulo 'configuracoes', que so o perfil Administrador possui.
+router.post("/liberar/:id", auth, tenant, exigeAssinatura, checkPermissao("configuracoes"), liberarManual);
 
 module.exports = router;

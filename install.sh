@@ -160,6 +160,7 @@ EVO_API_KEY=$(generate_password 32)
 WG_PASS=$(generate_password 16)
 ADMIN_PASS=$(generate_password 14)
 POSTGRES_PASS=$(generate_password 24)
+MYSQL_ROOT_PASS=$(generate_password 24)
 
 echo ""
 echo "============================================================"
@@ -348,19 +349,19 @@ systemctl enable mysql 2>/dev/null
 systemctl start mysql 2>/dev/null
 
 # Configurar root (MySQL recem instalado pode ter auth via socket)
-mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${MYSQL_PASS}';" 2>/dev/null
+mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${MYSQL_ROOT_PASS}';" 2>/dev/null
 if [ $? -ne 0 ]; then
   # Tentar sem senha (MySQL recem instalado)
-  mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${MYSQL_PASS}';" 2>/dev/null
+  mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${MYSQL_ROOT_PASS}';" 2>/dev/null
   if [ $? -ne 0 ]; then
     echo "  AVISO: Nao foi possivel alterar senha do root MySQL"
     echo "  Tentando autenticacao via socket..."
   fi
 fi
 
-mysql -uroot -p"${MYSQL_PASS}" -e "CREATE DATABASE IF NOT EXISTS hotspot CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" 2>/dev/null
-mysql -uroot -p"${MYSQL_PASS}" -e "CREATE USER IF NOT EXISTS 'hotspotuser'@'localhost' IDENTIFIED BY '${MYSQL_PASS}';" 2>/dev/null
-mysql -uroot -p"${MYSQL_PASS}" -e "GRANT ALL PRIVILEGES ON hotspot.* TO 'hotspotuser'@'localhost'; FLUSH PRIVILEGES;" 2>/dev/null
+mysql -uroot -p"${MYSQL_ROOT_PASS}" -e "CREATE DATABASE IF NOT EXISTS hotspot CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" 2>/dev/null
+mysql -uroot -p"${MYSQL_ROOT_PASS}" -e "CREATE USER IF NOT EXISTS 'hotspotuser'@'localhost' IDENTIFIED BY '${MYSQL_PASS}';" 2>/dev/null
+mysql -uroot -p"${MYSQL_ROOT_PASS}" -e "GRANT ALL PRIVILEGES ON hotspot.* TO 'hotspotuser'@'localhost'; FLUSH PRIVILEGES;" 2>/dev/null
 
 if [ -f "/var/www/hotspot/backend/jobs/estrutura.sql" ]; then
   echo "  Importando estrutura do banco..."
@@ -574,6 +575,7 @@ services:
       - WG_HOST=__WG_HOST__
       - PASSWORD_HASH=__WG_HASH__
       - PORT=__WG_PANEL_PORT__
+      - WEBUI_HOST=127.0.0.1
       - WG_PORT=__WG_VPN_PORT__
     image: ghcr.io/wg-easy/wg-easy
     container_name: wg-easy
@@ -598,7 +600,7 @@ services:
     restart: unless-stopped
     ports:
       - "__WG_VPN_PORT__:__WG_VPN_PORT__/udp"
-      - "__WG_PANEL_PORT__:__WG_PANEL_PORT__/tcp"
+      - "127.0.0.1:__WG_PANEL_PORT__:__WG_PANEL_PORT__/tcp"
     volumes:
       - ./.wg-easy:/etc/wireguard
     cap_add:
@@ -968,6 +970,9 @@ BANCO DE DADOS (MySQL):
   Database: hotspot
   Usuario:  hotspotuser
   Senha:    ${MYSQL_PASS}
+  Root MySQL (so uso administrativo, diferente da senha acima):
+    Usuario: root
+    Senha:   ${MYSQL_ROOT_PASS}
 
 BACKEND:
   Porta:      ${BACKEND_PORT}
@@ -1046,7 +1051,7 @@ echo "  Evolution API:  https://${DOMAIN_EVOLUTION}"
 echo ""
 if [ "$INSTALL_MODE" = "1" ]; then
   echo "  WireGuard VPN:  ${PUBLIC_IP}:${WG_VPN_PORT}"
-  echo "  WireGuard Web:  http://${PUBLIC_IP}:${WG_PANEL_PORT}"
+  echo "  WireGuard Web:  http://localhost:${WG_PANEL_PORT} (so no servidor; de fora use tunel SSH: ssh -L ${WG_PANEL_PORT}:127.0.0.1:${WG_PANEL_PORT} usuario@${PUBLIC_IP})"
 else
   echo "  WireGuard VPN:  ${PUBLIC_IP}:${WG_VPN_PORT} (port-forward)"
   echo "  WireGuard Web:  http://localhost:${WG_PANEL_PORT}"

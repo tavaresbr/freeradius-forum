@@ -12,6 +12,7 @@ const { bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO } = require("../utils/lead
 const { extrairCpfPagador, cpfCompativel, PAGADOR_DESCONHECIDO } = require("../utils/pagadorCpf");
 const { baseUrlPublica } = require("../utils/baseUrl");
 const { validarCPF } = require("../utils/cpf");
+const { normalizarMac } = require("../utils/entradaSegura");
 const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
 const { tratarSessaoAtiva } = require("../utils/sessaoAtiva");
 const { resolverCupom, registrarUsoCupom, MSG_INVALIDO: MSG_CUPOM_INVALIDO } = require("../utils/cupons");
@@ -65,11 +66,16 @@ exports.gerarPagamento = async (req, res) => {
   const { plano_id, mac, ip, cpf, cliente_id, portal_id: portalIdInput, cupom } = req.body;
   console.log("[gerarPagamento PIX] body:", { plano_id, cliente_id, portal_id: portalIdInput });
 
+  // O MAC vem do cliente e pode virar username RADIUS (sem CPF): formato invalido e' recusado
+  if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
+
   try {
     const [planos] = await db.query("SELECT * FROM planos WHERE id = ?", [plano_id]);
     const plano = planos[0];
 
     if (!plano) return res.status(404).json({ message: "Plano não encontrado." });
+    // Plano desativado pela empresa nao pode mais ser comprado (o id e' sequencial e publico)
+    if (plano.ativo != null && !Number(plano.ativo)) return res.status(404).json({ message: "Plano não encontrado." });
 
     const empresaId = plano.empresa_id;
     // Provedor do PIX por empresa: Asaas quando ligado em Integracoes, senao Mercado Pago.
@@ -445,6 +451,8 @@ exports.gerarPagamentoCartao = async (req, res) => {
   if (!plano_id) {
     return res.status(400).json({ message: "Plano nao informado." });
   }
+  // O MAC vem do cliente e pode virar username RADIUS (sem CPF): formato invalido e' recusado
+  if (mac && !normalizarMac(mac)) return res.status(400).json({ message: "MAC inválido" });
 
   let pagId = null;
   try {
@@ -452,6 +460,8 @@ exports.gerarPagamentoCartao = async (req, res) => {
     const [planos] = await db.query("SELECT * FROM planos WHERE id = ?", [plano_id]);
     const plano = planos[0];
     if (!plano) return res.status(404).json({ message: "Plano nao encontrado." });
+    // Plano desativado pela empresa nao pode mais ser comprado
+    if (plano.ativo != null && !Number(plano.ativo)) return res.status(404).json({ message: "Plano nao encontrado." });
 
     const empresaId = plano.empresa_id;
     // Cartao pelo Asaas quando ligado em Integracoes; senao Mercado Pago.
@@ -732,7 +742,7 @@ exports.gerarPagamentoCartao = async (req, res) => {
       if (marker.affectedRows > 0) {
         try {
           credLiberada = await liberarUsuario({
-            mac, ip, plano: plano.nome, empresa_id: empresaId,
+            mac, ip, plano: plano.nome, plano_id: plano.id, empresa_id: empresaId,
             // CPF do CLIENTE (lead), nao do titular do cartao. E o que vira username RADIUS.
             cpf: clienteCpf,
             cliente_id: cliente_id || null,
@@ -1013,16 +1023,16 @@ exports.notificacaoWebhook = async (req, res) => {
         await db.query(`
           INSERT INTO pagamentos (empresa_id, plano_id, email, nome_plano, valor, status, mp_pagamento_id, expira_em)
           VALUES (?, ?, ?, ?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))
-        `, [empresaId, planoId, email, planoNome, valorPago, pagamento.status, mpPagamentoId, duracao]);
+        `, [empresaId, planoId, email, planoNome, Math.round(Number(valorPago) * 100), pagamento.status, mpPagamentoId, duracao]); // pagamentos.valor = CENTAVOS (o MP devolve reais)
       }
 
       const [info] = await db.query(
-        "SELECT id, mac, IP as ip, nome_plano, empresa_id, cpf, cliente_id, portal_id, telefone FROM pagamentos WHERE mp_pagamento_id = ?",
+        "SELECT id, mac, IP as ip, nome_plano, plano_id, empresa_id, cpf, cliente_id, portal_id, telefone FROM pagamentos WHERE mp_pagamento_id = ?",
         [mpPagamentoId]
       );
       const {
         id: pagIdWebhook,
-        mac, ip, nome_plano,
+        mac, ip, nome_plano, plano_id: pagPlanoId,
         empresa_id: pagEmpresaId,
         cpf: pagCpf,
         cliente_id: pagClienteId,
@@ -1049,6 +1059,7 @@ exports.notificacaoWebhook = async (req, res) => {
             mac,
             ip,
             plano: nome_plano,
+            plano_id: pagPlanoId || null,
             empresa_id: pagEmpresaId || empresaId,
             cpf: pagCpf || null,
             cliente_id: pagClienteId || null,
@@ -1113,7 +1124,7 @@ exports.liberarManual = async (req, res) => {
     const { id } = req.params;
 
     const [pagamento] = await db.query(
-      "SELECT id, mac, IP as ip, nome_plano, plano_id, cpf, cliente_id, portal_id, telefone FROM pagamentos WHERE id = ? AND empresa_id = ?",
+      "SELECT id, mac, IP as ip, nome_plano, plano_id, cpf, cliente_id, portal_id, telefone, status, liberado_em FROM pagamentos WHERE id = ? AND empresa_id = ?",
       [id, req.empresa_id]
     );
 
@@ -1121,16 +1132,23 @@ exports.liberarManual = async (req, res) => {
       return res.status(404).json({ message: "Pagamento não encontrado." });
     }
 
+    // So libera pagamento ainda pendente e nunca liberado: aprovado/expirado/rejeitado ou ja com
+    // liberado_em nao pode ser reaberto (renovaria acesso e regravaria a senha de outro cliente).
+    const st = String(pagamento[0].status || "").toLowerCase();
+    if (!["aguardando", "pending", "in_process"].includes(st) || pagamento[0].liberado_em) {
+      return res.status(409).json({ message: "Este pagamento não está pendente de liberação." });
+    }
+
     const { mac, ip, nome_plano, plano_id, cpf: pagCpf, cliente_id: pagClienteId, portal_id: pagPortalId, telefone: pagTelefone } = pagamento[0];
 
     const [planoInfo] = await db.query(
-      "SELECT duracao_minutos FROM planos WHERE id = ?",
-      [plano_id]
+      "SELECT duracao_minutos FROM planos WHERE id = ? AND empresa_id = ?",
+      [plano_id, req.empresa_id]
     );
     const duracao = planoInfo[0]?.duracao_minutos || 60;
 
     await liberarUsuario({
-      mac, ip, plano: nome_plano, empresa_id: req.empresa_id, cpf: pagCpf || null,
+      mac, ip, plano: nome_plano, plano_id, empresa_id: req.empresa_id, cpf: pagCpf || null,
       cliente_id: pagClienteId || null,
       portal_id: pagPortalId || null,
       telefone: pagTelefone || null,
@@ -1163,7 +1181,7 @@ exports.verificarStatusPagamento = async (req, res) => {
     }
 
     const [pagamento] = await db.query(
-      "SELECT id, status, nome_plano, empresa_id, cpf, cliente_id, portal_id, telefone FROM pagamentos WHERE mp_pagamento_id = ? AND LOWER(mac) = LOWER(?) LIMIT 1",
+      "SELECT id, status, nome_plano, plano_id, empresa_id, cpf, cliente_id, portal_id, telefone FROM pagamentos WHERE mp_pagamento_id = ? AND LOWER(mac) = LOWER(?) LIMIT 1",
       [pagamento_id, mac]
     );
 
@@ -1188,7 +1206,7 @@ exports.verificarStatusPagamento = async (req, res) => {
 
     const {
       id: pagIdStatus,
-      status, nome_plano,
+      status, nome_plano, plano_id: pagPlanoIdStatus,
       empresa_id: pagEmpresaId,
       cpf: pagCpf,
       cliente_id: pagClienteId,
@@ -1223,7 +1241,7 @@ exports.verificarStatusPagamento = async (req, res) => {
       if (marker.affectedRows > 0) {
         try {
           const cred = await liberarUsuario({
-            mac, ip, plano: nome_plano, empresa_id: pagEmpresaId, cpf: pagCpf || null,
+            mac, ip, plano: nome_plano, plano_id: pagPlanoIdStatus || null, empresa_id: pagEmpresaId, cpf: pagCpf || null,
             cliente_id: pagClienteId || null,
             portal_id: pagPortalId || null,
             telefone: pagTelefone || null,
@@ -1311,6 +1329,7 @@ exports.liberarPixTrial = async (req, res) => {
     if (!pagamento_id || !mp_pagamento_id || !macReq) {
       return res.status(400).json({ message: "pagamento_id, mp_pagamento_id e mac obrigatorios" });
     }
+    if (!normalizarMac(macReq)) return res.status(400).json({ message: "MAC inválido" });
 
     // Buscar pagamento com dados do plano e portal
     const [[pag]] = await db.query(

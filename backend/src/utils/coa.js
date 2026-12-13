@@ -11,6 +11,9 @@
  * o chamador cair no fallback de reconexao quando o CoA falhar.
  */
 const { execFile } = require("child_process");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 const db = require("../../db");
 
 const COA_PORT = 3799;
@@ -38,11 +41,27 @@ function enviarCoA({ nasip, secret, attrs, codigo = "coa" }) {
       .map(([k, v]) => `${k} = ${typeof v === "number" ? v : `"${String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`}`)
       .join("\n");
 
+    // O secret NUNCA vai na linha de comando (apareceria em `ps`): radclient -S le de um arquivo 0600
+    // dentro de um diretorio 0700, apagado ao terminar.
+    if (typeof secret !== "string" || !secret || /[\r\n\0]/.test(secret)) return resolve({ ok: false, error: "secret inválido" });
+    let dir;
+    let arquivo;
+    try {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "coa-"));
+      arquivo = path.join(dir, "secret");
+      fs.writeFileSync(arquivo, secret + "\n", { mode: 0o600 });
+    } catch (e) {
+      if (dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* melhor esforco */ } }
+      return resolve({ ok: false, error: "falha ao preparar secret" });
+    }
+    const limpar = () => { try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* melhor esforco */ } };
+
     const child = execFile(
       "radclient",
-      ["-x", `${nasip}:${COA_PORT}`, codigo, secret],
+      ["-x", "-S", arquivo, `${nasip}:${COA_PORT}`, codigo],
       { timeout: COA_TIMEOUT_MS },
       (err, stdout = "", stderr = "") => {
+        limpar();
         if (err) {
           // err.message traz a linha de comando (com o secret do NAS): nao repassar
           return resolve({ ok: false, error: err.killed ? "timeout" : "falha ao executar radclient", stdout, stderr: "" });
@@ -56,6 +75,7 @@ function enviarCoA({ nasip, secret, attrs, codigo = "coa" }) {
       child.stdin.write(payload + "\n");
       child.stdin.end();
     } catch (e) {
+      limpar();
       resolve({ ok: false, error: e.message });
     }
   });

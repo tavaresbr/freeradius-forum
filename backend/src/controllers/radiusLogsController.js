@@ -29,45 +29,68 @@ async function anexarApInfo(rows, empresaId) {
   return rows;
 }
 
+
+// Resolucao da empresa do tenant SEM depender so de radius_users (o acesso pode expirar/ser apagado e o
+// historico do radacct continua valendo). Mesma ordem da tela de Sessoes Ativas: equipamento MikroTik pelo
+// NAS-IP, depois dono do username em radius_users e, por fim, o prefixo `e<empresa>_` do username.
+// A PRIMEIRA forma que responde decide a empresa (nunca afrouxa: uma linha so aparece se provar ser do tenant).
+const JOINS_EMPRESA = `
+      FROM radacct ra
+      LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+      LEFT JOIN radius_users ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci
+      LEFT JOIN nas n ON n.nasname = ra.nasipaddress`;
+
+function condicaoEmpresa(empresaId) {
+  const id = Number(empresaId);
+  const prefixo = `e${id}_`;
+  return {
+    sql: "COALESCE(m.empresa_id, ru.empresa_id, IF(BINARY LEFT(ra.username, ?) = ?, ?, NULL)) = ?",
+    params: [prefixo.length, prefixo, id, id],
+  };
+}
+
+function montarFiltros(req) {
+  const { username, mac, ip, data_inicio, data_fim } = req.query;
+  const emp = condicaoEmpresa(req.empresa_id);
+  const where = [emp.sql];
+  const params = [...emp.params];
+
+  if (username) {
+    where.push("ra.username LIKE ?");
+    params.push(`%${username}%`);
+  }
+  if (mac) {
+    where.push("ra.callingstationid LIKE ?");
+    params.push(`%${mac}%`);
+  }
+  if (ip) {
+    where.push("ra.framedipaddress LIKE ?");
+    params.push(`%${ip}%`);
+  }
+  if (data_inicio) {
+    where.push("ra.acctstarttime >= ?");
+    params.push(`${data_inicio} 00:00:00`);
+  }
+  if (data_fim) {
+    where.push("ra.acctstarttime <= ?");
+    params.push(`${data_fim} 23:59:59`);
+  }
+  return { whereClause: `WHERE ${where.join(" AND ")}`, params };
+}
+
 exports.listarLogs = async (req, res) => {
   try {
-    const { username, mac, ip, data_inicio, data_fim } = req.query;
     const page = Math.max(parseInt(req.query.page || "1", 10), 1);
     const per_page = Math.min(Math.max(parseInt(req.query.per_page || "50", 10), 1), 500);
     const offset = (page - 1) * per_page;
 
-    const where = ["ru.empresa_id = ?"];
-    const params = [req.empresa_id];
-
-    if (username) {
-      where.push("ra.username LIKE ?");
-      params.push(`%${username}%`);
-    }
-    if (mac) {
-      where.push("ra.callingstationid LIKE ?");
-      params.push(`%${mac}%`);
-    }
-    if (ip) {
-      where.push("ra.framedipaddress LIKE ?");
-      params.push(`%${ip}%`);
-    }
-    if (data_inicio) {
-      where.push("ra.acctstarttime >= ?");
-      params.push(`${data_inicio} 00:00:00`);
-    }
-    if (data_fim) {
-      where.push("ra.acctstarttime <= ?");
-      params.push(`${data_fim} 23:59:59`);
-    }
-
-    const whereClause = `WHERE ${where.join(" AND ")}`;
+    const { whereClause, params } = montarFiltros(req);
 
     // Count total
     const [countResult] = await db.query(
       `
       SELECT COUNT(*) AS total
-      FROM radacct ra
-      INNER JOIN radius_users ru ON ru.username = ra.username
+      ${JOINS_EMPRESA}
       ${whereClause}
       `,
       params
@@ -90,10 +113,7 @@ exports.listarLogs = async (req, res) => {
         ra.acctinputoctets    AS bytes_entrada,
         ra.acctoutputoctets   AS bytes_saida,
         ra.acctterminatecause AS motivo_desconexao
-      FROM radacct ra
-      INNER JOIN radius_users ru ON ru.username = ra.username
-      LEFT JOIN mikrotiks m ON m.ip = ra.nasipaddress
-      LEFT JOIN nas n       ON n.nasname = ra.nasipaddress
+      ${JOINS_EMPRESA}
       ${whereClause}
       ORDER BY COALESCE(ra.acctstoptime, ra.acctstarttime) DESC
       LIMIT ? OFFSET ?
@@ -112,33 +132,7 @@ exports.listarLogs = async (req, res) => {
 
 exports.exportarCSV = async (req, res) => {
   try {
-    const { username, mac, ip, data_inicio, data_fim } = req.query;
-
-    const where = ["ru.empresa_id = ?"];
-    const params = [req.empresa_id];
-
-    if (username) {
-      where.push("ra.username LIKE ?");
-      params.push(`%${username}%`);
-    }
-    if (mac) {
-      where.push("ra.callingstationid LIKE ?");
-      params.push(`%${mac}%`);
-    }
-    if (ip) {
-      where.push("ra.framedipaddress LIKE ?");
-      params.push(`%${ip}%`);
-    }
-    if (data_inicio) {
-      where.push("ra.acctstarttime >= ?");
-      params.push(`${data_inicio} 00:00:00`);
-    }
-    if (data_fim) {
-      where.push("ra.acctstarttime <= ?");
-      params.push(`${data_fim} 23:59:59`);
-    }
-
-    const whereClause = `WHERE ${where.join(" AND ")}`;
+    const { whereClause, params } = montarFiltros(req);
 
     const [rows] = await db.query(
       `
@@ -155,10 +149,7 @@ exports.exportarCSV = async (req, res) => {
         ra.acctinputoctets    AS bytes_entrada,
         ra.acctoutputoctets   AS bytes_saida,
         ra.acctterminatecause AS motivo_desconexao
-      FROM radacct ra
-      INNER JOIN radius_users ru ON ru.username = ra.username
-      LEFT JOIN mikrotiks m ON m.ip = ra.nasipaddress
-      LEFT JOIN nas n       ON n.nasname = ra.nasipaddress
+      ${JOINS_EMPRESA}
       ${whereClause}
       ORDER BY COALESCE(ra.acctstoptime, ra.acctstarttime) DESC
       `,
@@ -199,3 +190,5 @@ exports.exportarCSV = async (req, res) => {
     res.status(500).json({ message: "Erro ao exportar CSV." });
   }
 };
+
+exports._condicaoEmpresa = condicaoEmpresa;

@@ -69,13 +69,14 @@ async function estenderExpiracaoPagamentos({ empresaId, cpfNumeros, mac, totalSe
  * @param {string} params.mac - MAC address
  * @param {string} params.ip - IP address
  * @param {string} params.plano - Nome do plano
+ * @param {number} [params.plano_id] - ID do plano (preferido ao nome quando ha empresa_id)
  * @param {number} [params.empresa_id] - ID da empresa (obrigatório para multi-tenant)
  * @param {number} [params.shared_users] - Limite de sessões simultâneas
  * @param {boolean} [params.empilharTempo=false] - Soma o tempo restante do acesso ativo ao do plano novo
  *   (em vez de descarta-lo). SO para caminhos com idempotencia por pagamento (`pagamentos.liberado_em`):
  *   uma 2a chamada para o mesmo pagamento empilharia o plano de novo.
  */
-async function liberarUsuario({ mac, ip, plano, empresa_id, cpf, telefone, cliente_id, portal_id, contexto_tipo, referencia_id, empilharTempo = false }) {
+async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telefone, cliente_id, portal_id, contexto_tipo, referencia_id, empilharTempo = false }) {
   try {
     // Username/senha: CPF (se tiver) ou MAC. Nao bloqueia por falta de CPF
     // (portais de Leads e Leads sem internet podem nao ter CPF).
@@ -85,17 +86,25 @@ async function liberarUsuario({ mac, ip, plano, empresa_id, cpf, telefone, clien
     // a devolvida ao chamador / WhatsApp. Definida no ramo CoA ou no fluxo normal.
     let senha = null;
 
-    // Consulta plano FILTRANDO POR EMPRESA
-    let planoQuery = "SELECT * FROM planos WHERE nome = ?";
-    const planoParams = [plano];
-    if (empresa_id) {
-      planoQuery += " AND empresa_id = ?";
-      planoParams.push(empresa_id);
+    // Consulta plano FILTRANDO POR EMPRESA. Com plano_id (pagamento) o id e' a chave: o nome nao e'
+    // unico e o plano pode ter sido renomeado depois da compra; so cai no nome sem plano_id.
+    let p = null;
+    if (plano_id && empresa_id) {
+      const [porId] = await db.query("SELECT * FROM planos WHERE id = ? AND empresa_id = ? LIMIT 1", [plano_id, empresa_id]);
+      p = porId[0] || null;
     }
-    planoQuery += " LIMIT 1";
+    if (!p) {
+      let planoQuery = "SELECT * FROM planos WHERE nome = ?";
+      const planoParams = [plano];
+      if (empresa_id) {
+        planoQuery += " AND empresa_id = ?";
+        planoParams.push(empresa_id);
+      }
+      planoQuery += " LIMIT 1";
 
-    const [planos] = await db.query(planoQuery, planoParams);
-    const p = planos[0];
+      const [planos] = await db.query(planoQuery, planoParams);
+      p = planos[0];
+    }
     if (!p) throw new Error(`Plano '${plano}' não encontrado${empresa_id ? ` para empresa ${empresa_id}` : ''}`);
 
     // Username REAL do RADIUS: separado por empresa (e<id>_<cpf|mac>); antigo sem prefixo so se ja e' desta empresa

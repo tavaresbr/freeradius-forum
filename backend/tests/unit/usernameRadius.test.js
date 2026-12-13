@@ -41,9 +41,10 @@ test('resolverUsername: acesso novo ganha o prefixo; nome antigo so vale para a 
   assert.strictEqual(await helper({ donos: { [CPF]: null } }).m.resolverUsername(5, CPF), `e5_${CPF}`, 'linha antiga sem empresa nao da posse');
 });
 
-test('resolverUsername: ja prefixado desta empresa nao duplica; sem empresa devolve a base; erro de banco propaga', async () => {
+test('resolverUsername: base no formato reservado e<n>_ e recusada; sem empresa devolve a base; erro de banco propaga', async () => {
   const { m, db } = helper();
-  assert.strictEqual(await m.resolverUsername(5, `e5_${CPF}`), `e5_${CPF}`);
+  await assert.rejects(() => m.resolverUsername(5, `e5_${CPF}`), (e) => e.code === 'BASE_RESERVADA');
+  await assert.rejects(() => m.resolverUsername(5, `e9_${CPF}`), (e) => e.code === 'BASE_RESERVADA');
   assert.strictEqual(db.calls.length, 0);
   assert.strictEqual(await m.resolverUsername(null, CPF), CPF);
   assert.strictEqual(await m.resolverUsername(5, ''), '');
