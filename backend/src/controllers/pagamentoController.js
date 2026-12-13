@@ -8,7 +8,7 @@ const { validarAssinaturaWebhook } = require("../utils/mpSignature");
 const { liberarUsuario } = require("./mikrotikAPIController");
 const { gerarAcessoTemporario } = require("./authTempController");
 const { obterSenhaRadius } = require("../utils/radiusPassword");
-const { bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO } = require("../utils/leadUtils");
+const { bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, planoEhInterno, macJaConectado } = require("../utils/leadUtils");
 const { extrairCpfPagador, cpfCompativel, PAGADOR_DESCONHECIDO } = require("../utils/pagadorCpf");
 const { baseUrlPublica } = require("../utils/baseUrl");
 const { validarCPF } = require("../utils/cpf");
@@ -76,6 +76,8 @@ exports.gerarPagamento = async (req, res) => {
     if (!plano) return res.status(404).json({ message: "Plano não encontrado." });
     // Plano desativado pela empresa nao pode mais ser comprado (o id e' sequencial e publico)
     if (plano.ativo != null && !Number(plano.ativo)) return res.status(404).json({ message: "Plano não encontrado." });
+    // Planos internos dos portais gratuitos (LGPD/Lead) nao sao vendidos (mesma regra da lista publica)
+    if (planoEhInterno(plano.nome)) return res.status(404).json({ message: "Plano não encontrado." });
 
     const empresaId = plano.empresa_id;
     // Provedor do PIX por empresa: Asaas quando ligado em Integracoes, senao Mercado Pago.
@@ -462,6 +464,8 @@ exports.gerarPagamentoCartao = async (req, res) => {
     if (!plano) return res.status(404).json({ message: "Plano nao encontrado." });
     // Plano desativado pela empresa nao pode mais ser comprado
     if (plano.ativo != null && !Number(plano.ativo)) return res.status(404).json({ message: "Plano nao encontrado." });
+    // Planos internos dos portais gratuitos (LGPD/Lead) nao sao vendidos (mesma regra da lista publica)
+    if (planoEhInterno(plano.nome)) return res.status(404).json({ message: "Plano nao encontrado." });
 
     const empresaId = plano.empresa_id;
     // Cartao pelo Asaas quando ligado em Integracoes; senao Mercado Pago.
@@ -572,17 +576,19 @@ exports.gerarPagamentoCartao = async (req, res) => {
           const { resultado, cred } = await confirmarComCredencial(pagId);
           if (resultado === "approved") {
             const finalUsername = cred?.username || await resolverUsername(empresaId, clienteCpf || mac);
+            // Username por MAC (sem CPF) com sessao aberta: nunca devolve a senha existente (ver liberarUsuario).
+            const jaConectadoAsaas = cred ? !!cred.ja_conectado : await macJaConectado({ cpf: clienteCpf, username: finalUsername });
             let senha = cred?.password || null;
-            if (!senha) {
+            if (!senha && !jaConectadoAsaas) {
               try { senha = await obterSenhaRadius(finalUsername, { pagamentoId: pagId }); } catch (e) { /* tenta o polling */ }
             }
-            if (senha) {
+            if (senha || jaConectadoAsaas) {
               const [mk] = await db.query("SELECT m.end_hotspot, m.ip FROM mikrotiks m WHERE m.id = ? LIMIT 1", [plano.mikrotik_id]);
               return res.json({
                 status: "approved",
                 gateway: mk[0]?.end_hotspot || mk[0]?.ip || null,
                 username: finalUsername,
-                password: senha,
+                ...(jaConectadoAsaas ? { ja_conectado: true } : { password: senha }),
                 mp_pagamento_id: cobranca.id,
                 gateway_info: await montarGatewayInfo({ mikrotik_id: plano.mikrotik_id, empresa_id: empresaId, mac, username: finalUsername }),
                 ...(await tratarSessaoAtiva({ username: finalUsername, mac, empresaId, manterMesmoAparelho: true })),
@@ -775,8 +781,12 @@ exports.gerarPagamentoCartao = async (req, res) => {
       const finalUsername = credLiberada?.username || username || mac;
       // Senha REAL do radcheck (aleatoria). Se outro caminho (webhook) liberou antes,
       // le do banco; ultimo recurso = username (usuarios legados senha==username).
+      // Username por MAC (sem CPF) com sessao aberta: nunca devolve a senha existente (ver liberarUsuario).
+      const jaConectadoCartao = credLiberada
+        ? !!credLiberada.ja_conectado
+        : await macJaConectado({ cpf: clienteCpf, username: finalUsername });
       let senhaCartao = credLiberada?.password || null;
-      if (!senhaCartao) {
+      if (!senhaCartao && !jaConectadoCartao) {
         try { senhaCartao = await obterSenhaRadius(finalUsername); } catch (e) { /* cai no fallback */ }
       }
       // Branch por vendor: Omada/UniFi precisam de gateway_info pro passo final
@@ -788,7 +798,7 @@ exports.gerarPagamentoCartao = async (req, res) => {
         status: "approved",
         gateway,
         username: finalUsername,
-        password: senhaCartao || finalUsername,
+        ...(jaConectadoCartao ? { ja_conectado: true } : { password: senhaCartao || finalUsername }),
         mp_pagamento_id: mpPagamentoId,
         gateway_info: gatewayInfo,
         // Acesso pago ja aberto em OUTRO aparelho: o portal oferece "desconectar a anterior e conectar aqui"
@@ -1225,6 +1235,7 @@ exports.verificarStatusPagamento = async (req, res) => {
     const gateway = mikrotik?.end_hotspot || mikrotik?.ip || null;
 
     let senhaLiberada = null; // senha real (radcheck) quando ESTA request liberou
+    let jaConectadoStatus = false; // username por MAC com sessao aberta: nunca devolve a senha existente
     if (status === "approved") {
       // Idempotencia atomica: tenta marcar 'liberado_em' se ainda nao foi liberado.
       // Se affectedRows > 0 -> este e' o primeiro request que vai liberar, segue.
@@ -1250,6 +1261,7 @@ exports.verificarStatusPagamento = async (req, res) => {
             referencia_id: pagIdStatus,
           });
           if (cred?.password) senhaLiberada = cred.password;
+          if (cred?.ja_conectado) jaConectadoStatus = true;
         } catch (liberarErr) {
           console.error("Erro ao liberar usuario no status check:", liberarErr.message);
           // Reverter marker pra permitir retry numa proxima chamada
@@ -1274,8 +1286,13 @@ exports.verificarStatusPagamento = async (req, res) => {
       // Senha vem do radcheck (aleatoria). Com pagamentoId, so vale se a liberacao
       // deste pagamento ja terminou (evita devolver senha de ciclo anterior
       // enquanto outra request ainda regrava as credenciais).
-      senhaResp = senhaLiberada || await obterSenhaRadius(usernameResp, { pagamentoId: pagIdStatus });
-      if (!senhaResp) {
+      if (!senhaLiberada && !jaConectadoStatus) {
+        jaConectadoStatus = await macJaConectado({ cpf: cpfLimpoResp, username: usernameResp });
+      }
+      if (!jaConectadoStatus) {
+        senhaResp = senhaLiberada || await obterSenhaRadius(usernameResp, { pagamentoId: pagIdStatus });
+      }
+      if (!senhaResp && !jaConectadoStatus) {
         return res.json({
           status: "pending",
           gateway: null,
@@ -1297,6 +1314,7 @@ exports.verificarStatusPagamento = async (req, res) => {
     res.json({
       status, gateway, username: usernameResp,
       ...(status === "approved" && senhaResp ? { password: senhaResp } : {}),
+      ...(status === "approved" && jaConectadoStatus ? { ja_conectado: true } : {}),
       gateway_info: gatewayInfoStatus,
       // Acesso pago ja aberto em OUTRO aparelho: o portal oferece "desconectar a anterior e conectar aqui"
       ...(status === "approved" && senhaResp

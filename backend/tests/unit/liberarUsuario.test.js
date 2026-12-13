@@ -6,6 +6,7 @@ const { criarDb, carregar } = require('../helpers/mocks');
 const PLANO = { id: 11, nome: 'Plano 1h', empresa_id: 5, velocidade_up: 1, velocidade_down: 2, duracao_minutos: 60, mikrotik_id: 3 };
 
 function montar({ sessaoAtiva = false, coaOk = true } = {}) {
+  delete require.cache[require.resolve('../../src/utils/leadUtils.js')]; // religa o leadUtils ao db deste teste
   const notificacoes = [];
   const coaCalls = [];
   const db = criarDb(async (sql) => {
@@ -154,4 +155,32 @@ test('liberarUsuario (upgrade): se CoA falha, cai no fluxo de recriacao completo
   try { await mod.liberarUsuario({ mac: 'm', plano: 'Plano 1h', empresa_id: 5, cpf: '52998224725' }); } finally { un(); }
   assert.ok(db.calls.some((c) => /^DELETE FROM radcheck/.test(c.sql)));
   assert.ok(db.calls.some((c) => /INSERT INTO radcheck/.test(c.sql) && c.params.includes('Max-All-Session')));
+});
+
+test('liberarUsuario (upgrade, username por MAC): aplica CoA mas NAO devolve nem envia a senha existente', async () => {
+  const { mod, notificacoes, coaCalls, silencia } = montar({ sessaoAtiva: true, coaOk: true }); const un = silencia();
+  let r;
+  try { r = await mod.liberarUsuario({ mac: 'AA:BB:CC:DD:EE:FF', plano: 'Plano 1h', empresa_id: 5, telefone: '11988887777' }); } finally { un(); }
+  assert.strictEqual(coaCalls.length, 1, 'tempo/velocidade aplicados');
+  assert.strictEqual(r.ja_conectado, true);
+  assert.strictEqual(r.password, null);
+  assert.strictEqual(notificacoes.length, 1);
+  assert.strictEqual(notificacoes[0].vars.password, '');
+  assert.strictEqual(notificacoes[0].vars.login_url, '');
+});
+
+test('liberarUsuario (upgrade, com CPF): continua devolvendo a senha (comportamento inalterado)', async () => {
+  const { mod, silencia } = montar({ sessaoAtiva: true, coaOk: true }); const un = silencia();
+  let r;
+  try { r = await mod.liberarUsuario({ mac: 'm', plano: 'Plano 1h', empresa_id: 5, cpf: '52998224725' }); } finally { un(); }
+  assert.ok(r.password);
+  assert.strictEqual(r.ja_conectado, undefined);
+});
+
+test('liberarUsuario (MAC sem sessao aberta): cliente novo recebe a senha normalmente', async () => {
+  const { mod, silencia } = montar({ sessaoAtiva: false }); const un = silencia();
+  let r;
+  try { r = await mod.liberarUsuario({ mac: 'AA:BB:CC:DD:EE:FF', plano: 'Plano 1h', empresa_id: 5 }); } finally { un(); }
+  assert.ok(r.password);
+  assert.strictEqual(r.ja_conectado, undefined);
 });

@@ -45,6 +45,7 @@ export default function GruposPermissao() {
   const [showAdminsModal, setShowAdminsModal] = useState(null);
   const [adminsGrupo, setAdminsGrupo] = useState([]);
   const [todosAdmins, setTodosAdmins] = useState([]);
+  const [avisoAdmins, setAvisoAdmins] = useState(null);
   const [adminSelecionado, setAdminSelecionado] = useState("");
 
   const token = localStorage.getItem("admin_token");
@@ -141,8 +142,18 @@ export default function GruposPermissao() {
       fetch(`${API}/api/grupos-permissao/${grupoId}/admins`, { headers }),
       fetch(`${API}/api/grupos-permissao/admins/todos`, { headers }),
     ]);
-    setAdminsGrupo(await admRes.json());
-    setTodosAdmins(await todosRes.json());
+    const adm = admRes.ok ? await admRes.json().catch(() => []) : [];
+    setAdminsGrupo(Array.isArray(adm) ? adm : []);
+    const todos = todosRes.ok ? await todosRes.json().catch(() => []) : [];
+    if (todosRes.ok && Array.isArray(todos)) {
+      setTodosAdmins(todos);
+      setAvisoAdmins(null);
+    } else {
+      setTodosAdmins([]);
+      setAvisoAdmins(todosRes.status === 403
+        ? 'Somente o dono da plataforma pode vincular usuários de outras empresas.'
+        : 'Não foi possível carregar a lista de usuários.');
+    }
   };
 
   const vincularAdmin = async () => {
@@ -327,6 +338,7 @@ export default function GruposPermissao() {
 
               <div className="border-t border-gray-800 pt-4">
                 <h3 className="text-sm font-medium text-gray-300 mb-3">Vincular Admin</h3>
+                {avisoAdmins && <p className="text-red-400 text-sm mb-3 bg-red-900/20 p-2 rounded">{avisoAdmins}</p>}
                 <div className="flex gap-2">
                   <select value={adminSelecionado}
                     onChange={(e) => setAdminSelecionado(e.target.value)}

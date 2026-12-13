@@ -58,3 +58,50 @@ test('PIX ainda pendente NAO consulta sessoes', async () => {
   assert.strictEqual(res.body.status, 'pending');
   assert.strictEqual(chamadas.length, 0);
 });
+
+test('PIX aprovado de username por MAC com sessao aberta => ja_conectado e NUNCA a senha existente', async () => {
+  const db = criarDb(async (sql) => {
+    if (/FROM pagamentos WHERE mp_pagamento_id/.test(sql)) {
+      return [[{ id: 4, status: 'approved', nome_plano: 'Plano 1h', empresa_id: 5, cpf: null, cliente_id: 77, portal_id: null, telefone: null }]];
+    }
+    if (/FROM mikrotiks m JOIN planos/.test(sql)) return [[{ mikrotik_id: 3, end_hotspot: 'hs.local', ip: '10.0.0.1' }]];
+    if (/UPDATE pagamentos SET liberado_em = NOW\(\)/.test(sql)) return [{ affectedRows: 0 }];
+    if (/FROM radacct/.test(sql)) return [[{ 1: 1 }]];
+    return undefined;
+  });
+  for (const k of Object.keys(require.cache)) if (k.startsWith(path.join(ROOT, 'src'))) delete require.cache[k];
+  const mod = carregar('src/controllers/pagamentoController.js', {
+    db,
+    extras: {
+      'src/controllers/mikrotikAPIController.js': { liberarUsuario: async () => ({}) },
+      'src/utils/radiusPassword.js': { obterSenhaRadius: async () => 'senhaDaVitima' },
+      'src/gateways/gatewayLiberacao.js': { montarGatewayInfo: async () => ({ tipo: 'mikrotik' }) },
+      'src/utils/sessaoAtiva.js': { tratarSessaoAtiva: async () => ({}) },
+    },
+  });
+  const res = criarRes(); const un = silencia();
+  try { await mod.verificarStatusPagamento(consulta(), res); } finally { un(); }
+  assert.strictEqual(res.body.status, 'approved');
+  assert.strictEqual(res.body.ja_conectado, true);
+  assert.strictEqual(res.body.password, undefined);
+});
+
+test('gerarPagamento / gerarPagamentoCartao: plano interno LGPD/Lead responde 404 (nao e vendido)', async () => {
+  for (const nome of ['LGPD', ' lead ']) {
+    const db = criarDb(async (sql) => {
+      if (/FROM planos WHERE id/.test(sql)) return [[{ id: 9, empresa_id: 5, nome, valor: 500, ativo: 1 }]];
+      return undefined;
+    });
+    for (const k of Object.keys(require.cache)) if (k.startsWith(path.join(ROOT, 'src'))) delete require.cache[k];
+    const mod = carregar('src/controllers/pagamentoController.js', { db });
+    const un = silencia();
+    try {
+      const r1 = criarRes();
+      await mod.gerarPagamento(criarReq({ body: { plano_id: 9, mac: 'AA:BB:CC:DD:EE:FF' } }), r1);
+      assert.strictEqual(r1.statusCode, 404);
+      const r2 = criarRes();
+      await mod.gerarPagamentoCartao(criarReq({ body: { plano_id: 9, mac: 'AA:BB:CC:DD:EE:FF', card_number: '4111 1111 1111 1111', cardholder_name: 'ANA', expiration_month: '12', expiration_year: '30', security_code: '123', identification_number: '52998224725' } }), r2);
+      assert.strictEqual(r2.statusCode, 404, JSON.stringify(r2.body));
+    } finally { un(); }
+  }
+});

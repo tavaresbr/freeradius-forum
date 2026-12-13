@@ -345,13 +345,36 @@ async function acessoDeOutraEmpresa(username, empresaId) {
   }
 }
 
+// Planos internos dos portais gratuitos (LGPD / Lead): nunca aparecem nem sao comprados no portal de venda.
+const NOMES_PLANOS_INTERNOS = ["lead", "lgpd"];
+function planoEhInterno(nome) {
+  return NOMES_PLANOS_INTERNOS.includes(String(nome || "").trim().toLowerCase());
+}
+
+/**
+ * Acesso por MAC (pagamento sem CPF) que ja tem sessao aberta: o MAC vem do corpo da requisicao e e'
+ * visivel no ar, entao quem so provou o MAC nunca pode receber a senha EXISTENTE desse username.
+ * O aparelho legitimo ja esta conectado e nao precisa dela. Erro de banco = true (lado seguro).
+ */
+async function macJaConectado({ cpf, username }) {
+  if (String(cpf || "").replace(/\D/g, "")) return false; // com CPF a regra e' outra (data de nascimento etc.)
+  if (!username) return false;
+  try {
+    const [rows] = await db.execute("SELECT 1 FROM radacct WHERE username = ? AND acctstoptime IS NULL LIMIT 1", [username]);
+    return rows.length > 0;
+  } catch (err) {
+    console.warn("[macJaConectado] indisponivel:", err.message);
+    return true;
+  }
+}
+
 async function acessoEhGratis(username) {
   try {
     const [[row]] = await db.execute(
       `SELECT p.nome FROM radius_users ru JOIN planos p ON p.id = ru.plano_id WHERE ru.username = ? LIMIT 1`,
       [username]
     );
-    return !!row && ["lgpd", "lead"].includes(String(row.nome || "").trim().toLowerCase());
+    return !!row && planoEhInterno(row.nome);
   } catch (err) {
     console.warn("[acessoEhGratis] indisponivel:", err.message);
     return false;
@@ -563,4 +586,4 @@ async function equipamentoDoCliente(empresaId, mikrotikIdReq, plano) {
   }
 }
 
-module.exports = { equipamentoDoCliente, verificarLeadExistente, buscarCadastroPorCpf, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, cpfConfirmado, dispositivoJaUsouAcesso, acessoEhGratis, podeReceberCredenciais, usernamePertenceAoLead, bloqueiaReliberacao, MSG_ACESSO_ATIVO, bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, resolverConfigPortal, resolverCamposPortal, TEXTO_LGPD_DEFAULT };
+module.exports = { NOMES_PLANOS_INTERNOS, planoEhInterno, macJaConectado, equipamentoDoCliente, verificarLeadExistente, buscarCadastroPorCpf, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, cpfConfirmado, dispositivoJaUsouAcesso, acessoEhGratis, podeReceberCredenciais, usernamePertenceAoLead, bloqueiaReliberacao, MSG_ACESSO_ATIVO, bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, resolverConfigPortal, resolverCamposPortal, TEXTO_LGPD_DEFAULT };

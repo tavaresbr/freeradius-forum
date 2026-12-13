@@ -2,24 +2,35 @@ const db = require("../../db");
 
 // Planos com nomes reservados para uso interno (lead capture / LGPD).
 // Estes nao devem aparecer no portal de venda para o cliente final.
-const NOMES_INTERNOS = ['lead', 'lgpd'];
+// Lista unica em utils/leadUtils (a mesma regra barra a compra direta em pagamentoController).
+const { NOMES_PLANOS_INTERNOS: NOMES_INTERNOS } = require("../utils/leadUtils");
 
-// Lista planos públicos - filtra por mikrotik_id para resolver a empresa
+const idInteiro = (v) => (/^\d{1,10}$/.test(String(v ?? "")) ? parseInt(v, 10) : null);
+
+// Lista planos públicos - exige mikrotik_id ou empresa_id (resolve uma empresa existente)
 exports.listarPlanosPublicos = async (req, res) => {
   try {
-    const { mikrotik_id, empresa_id } = req.query;
+    const mikrotikId = idInteiro(req.query.mikrotik_id);
+    const empresaIdQuery = idInteiro(req.query.empresa_id);
 
     let query = "SELECT * FROM planos WHERE ativo = 1 AND LOWER(nome) NOT IN (?, ?)";
     const params = [...NOMES_INTERNOS];
 
-    if (mikrotik_id) {
-      // Filtra planos do MikroTik específico (resolve empresa automaticamente)
-      query += " AND mikrotik_id = ?";
-      params.push(mikrotik_id);
-    } else if (empresa_id) {
-      // Filtra por empresa diretamente
+    if (mikrotikId) {
+      // Filtra planos do MikroTik específico; o equipamento tem que existir (e define a empresa)
+      const [[mk]] = await db.query("SELECT empresa_id FROM mikrotiks WHERE id = ? LIMIT 1", [mikrotikId]);
+      if (!mk) return res.status(400).json({ message: "Requisição inválida." });
+      query += " AND mikrotik_id = ? AND empresa_id = ?";
+      params.push(mikrotikId, mk.empresa_id);
+    } else if (empresaIdQuery) {
+      // Filtra por empresa diretamente; a empresa tem que existir
+      const [[emp]] = await db.query("SELECT id FROM empresas WHERE id = ? LIMIT 1", [empresaIdQuery]);
+      if (!emp) return res.status(400).json({ message: "Requisição inválida." });
       query += " AND empresa_id = ?";
-      params.push(empresa_id);
+      params.push(empresaIdQuery);
+    } else {
+      // Sem equipamento nem empresa a lista misturaria os planos de TODAS as empresas
+      return res.status(400).json({ message: "Requisição inválida." });
     }
 
     query += " ORDER BY valor ASC";
