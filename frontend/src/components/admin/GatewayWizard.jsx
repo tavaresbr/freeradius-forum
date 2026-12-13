@@ -79,8 +79,8 @@ export default function GatewayWizard({ open, onClose, onSaved, portais, token, 
   useEffect(() => {
     if (!open || editando || !credPadrao) return;
     setForm((f) => {
-      if (f.tipo === "mikrotik") return { ...f, usuario: f.usuario || credPadrao.usuario, senha: f.senha || credPadrao.senha };
-      return { ...f, usuario: f.usuario === credPadrao.usuario ? "" : f.usuario, senha: f.senha === credPadrao.senha ? "" : f.senha };
+      if (f.tipo === "mikrotik") return { ...f, usuario: f.usuario || credPadrao.usuario, senha: f.senha };
+      return { ...f, usuario: f.usuario === credPadrao.usuario ? "" : f.usuario, senha: f.senha };
     });
   }, [open, editando, credPadrao, form.tipo]);
 

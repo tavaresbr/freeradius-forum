@@ -109,6 +109,8 @@ async function portalDaEmpresa(portalId, empresaId) {
   return !!p;
 }
 
+const MSG_IP_EM_USO = "Este IP já está em uso por outro equipamento.";
+
 /** Gateway usa FreeRADIUS (precisa de linha na tabela `nas`)? */
 function usaRadius(dados) {
   // Omada e' SEMPRE External RADIUS — a API do controller (quando configurada
@@ -160,10 +162,11 @@ router.post("/", async (req, res) => {
       if (!destino.ok) return res.status(400).json({ message: destino.motivo });
     }
 
-    // Verificar se já existe gateway com esse IP na empresa
-    const [existente] = await db.query("SELECT id FROM mikrotiks WHERE ip = ? AND empresa_id = ?", [dados.ip, req.empresa_id]);
+    // IP unico GLOBALMENTE (todo tipo): as telas resolvem a empresa por mikrotiks.ip = radacct.nasipaddress,
+    // entao o mesmo IP em duas empresas deixaria uma ver sessoes/logs da outra. Mensagem generica (nao revela o dono).
+    const [existente] = await db.query("SELECT id FROM mikrotiks WHERE ip = ? LIMIT 1", [dados.ip]);
     if (existente.length > 0) {
-      return res.status(400).json({ message: "Já existe um gateway com este IP." });
+      return res.status(409).json({ message: MSG_IP_EM_USO });
     }
 
     if (usaRadius(dados)) {
@@ -234,8 +237,8 @@ router.get("/vpn-disponiveis", async (req, res) => {
       return res.json({ peers: [], aviso: "Não foi possível consultar a VPN agora." });
     }
     const cred = credenciaisRoteador();
-    // Senha unica do roteador (ROUTER_ADMIN_PASSWORD do .env): pre-preenche o cadastro do equipamento.
-    res.json({ peers: peersLivres(peers, usados.map((r) => r.ip)), total: peers.length, ...(cred.senha ? { credenciais_padrao: cred } : {}) });
+    // So o USUARIO pre-preenche o cadastro: a senha do .env nunca sai do servidor (o admin digita a do roteador).
+    res.json({ peers: peersLivres(peers, usados.map((r) => r.ip)), total: peers.length, ...(cred.senha && cred.usuario ? { credenciais_padrao: { usuario: cred.usuario } } : {}) });
   } catch (err) {
     console.error("Erro em /vpn-disponiveis:", err.message);
     res.status(500).json({ message: "Erro ao buscar peers da VPN." });
@@ -319,6 +322,11 @@ router.put("/:id", async (req, res) => {
     if (dados.controller_url && String(dados.controller_url) !== String(atual.controller_url || "")) {
       const destino = await controllerPermitido(dados.controller_url);
       if (!destino.ok) return res.status(400).json({ message: destino.motivo });
+    }
+    // IP unico globalmente tambem na edicao (todo tipo), sem revelar de quem e'.
+    if (String(dados.ip).trim() !== String(atual.ip || "").trim()) {
+      const [ipEmUso] = await db.execute("SELECT id FROM mikrotiks WHERE ip = ? AND id <> ? LIMIT 1", [dados.ip, id]);
+      if (ipEmUso.length > 0) return res.status(409).json({ message: MSG_IP_EM_USO });
     }
     // Trocar para o IP que ja e NAS de outra empresa tomaria o NAS (IP + secret) dela.
     if (usaRadius(dados) && String(dados.ip).trim() !== String(atual.ip || "").trim()) {

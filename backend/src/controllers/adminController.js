@@ -2,6 +2,8 @@ const bcrypt = require("bcryptjs");
 const Admin = require("../models/Admin");
 const { checarLimiteSeguro } = require("../utils/assinatura");
 const db = require("../../db");
+const { ehDonoPlataforma } = require("../utils/donoPlataforma");
+const { senhaValida, MSG_SENHA_CURTA } = require("../utils/politicaSenha");
 const { PERFIS, perfilValido, atribuirPerfil, contarAdministradores, perfilDoAdmin } = require("../utils/perfis");
 
 // Hierarquia de roles (maior = mais privilegio). Um ator so pode
@@ -17,6 +19,14 @@ const podeGerenciarRole = (actorRole, targetRole) => rankOf(actorRole) >= rankOf
 // Escopo multi-tenant: super_admin opera sem escopo (null), demais ficam
 // presos a propria empresa.
 const escopoEmpresa = (req) => (req.user.role === 'super_admin' ? null : req.empresa_id);
+
+// Super admin que NAO e' dono da plataforma nao edita, troca senha nem exclui outro super_admin (nem o dono).
+// Cada um continua podendo editar a PROPRIA conta. Dono (ou instalacao sem nenhum dono marcado) passa.
+async function podeMexerEmSuper(req, alvo) {
+  if (alvo.role !== 'super_admin') return true;
+  if (Number(alvo.id) === Number(req.user.id)) return true;
+  return ehDonoPlataforma(req.user.id, req.user.role);
+}
 
 const listarAdmins = async (req, res) => {
   // super_admin sem empresa selecionada pode ver a base inteira (opt-in
@@ -37,6 +47,10 @@ const criarAdmin = async (req, res) => {
 
   if (!email || !senha) {
     return res.status(400).json({ message: "Email e senha são obrigatórios" });
+  }
+
+  if (!senhaValida(senha)) {
+    return res.status(400).json({ message: MSG_SENHA_CURTA });
   }
 
   if (perfil !== undefined && !perfilValido(perfil)) {
@@ -68,6 +82,11 @@ const criarAdmin = async (req, res) => {
     return res.status(403).json({ message: "Você não pode criar um administrador com role superior à sua" });
   }
 
+  // Criar outro super_admin e' coisa do dono da plataforma (super admin comum nao multiplica super admins).
+  if (allowedRole === 'super_admin' && !(await ehDonoPlataforma(req.user.id, req.user.role))) {
+    return res.status(403).json({ message: "Apenas o dono da plataforma pode criar um super admin" });
+  }
+
   // Administrador (acesso completo) so quem tem role de dono ou acima concede.
   if (perfil === 'administrador' && !podeGerenciarRole(req.user.role, 'owner')) {
     return res.status(403).json({ message: "Apenas o dono da empresa pode criar um Administrador" });
@@ -92,6 +111,7 @@ const atualizarAdmin = async (req, res) => {
   const { email, senha, nome, role, perfil } = req.body;
 
   if (!email) return res.status(400).json({ message: "Email é obrigatório" });
+  if (senha && !senhaValida(senha)) return res.status(400).json({ message: MSG_SENHA_CURTA });
   if (perfil !== undefined && !perfilValido(perfil)) {
     return res.status(400).json({ message: "Perfil inválido" });
   }
@@ -107,6 +127,9 @@ const atualizarAdmin = async (req, res) => {
   // Nao pode modificar admin de role superior a sua.
   if (!podeGerenciarRole(req.user.role, alvo.role)) {
     return res.status(403).json({ message: "Você não pode modificar um administrador com role superior à sua" });
+  }
+  if (!(await podeMexerEmSuper(req, alvo))) {
+    return res.status(403).json({ message: "Apenas o dono da plataforma pode modificar outro super admin" });
   }
 
   // Se tentar trocar a role, precisa poder atribuir a nova role.
@@ -161,6 +184,9 @@ const deletarAdmin = async (req, res) => {
 
   if (!podeGerenciarRole(req.user.role, alvo.role)) {
     return res.status(403).json({ message: "Você não pode remover um administrador com role superior à sua" });
+  }
+  if (!(await podeMexerEmSuper(req, alvo))) {
+    return res.status(403).json({ message: "Apenas o dono da plataforma pode remover outro super admin" });
   }
 
   // Nao remove o ultimo Administrador da empresa.

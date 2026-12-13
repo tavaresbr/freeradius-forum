@@ -49,8 +49,8 @@ export default function Registro() {
       return;
     }
 
-    if (form.senha.length < 6) {
-      setErro("A senha deve ter pelo menos 6 caracteres");
+    if (form.senha.length < 8) {
+      setErro("A senha deve ter pelo menos 8 caracteres");
       return;
     }
 
@@ -172,7 +172,9 @@ export default function Registro() {
             onChange={handleChange}
             className="w-full bg-white border border-gray-300 text-gray-900 rounded px-3 py-2 focus:outline-none focus:border-apex-500"
             required
+            minLength={8}
           />
+          <p className="text-xs text-gray-500 mt-1">Mínimo de 8 caracteres.</p>
         </div>
 
         <div className="mb-6">

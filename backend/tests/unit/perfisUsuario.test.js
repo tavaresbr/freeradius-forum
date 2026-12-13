@@ -100,7 +100,7 @@ test('atribuirPerfil troca entre os 2 perfis do sistema e preserva grupo customi
 test('primeiro usuario da empresa e sempre Administrador/owner, mesmo pedindo padrao', async () => {
   reset();
   const r = res();
-  await ctrl.criarAdmin(req({ email: 'a@x.com', senha: '123456', perfil: 'padrao' }, { role: 'super_admin' }), r);
+  await ctrl.criarAdmin(req({ email: 'a@x.com', senha: '12345678', perfil: 'padrao' }, { role: 'super_admin' }), r);
   assert.strictEqual(r.code, 201);
   assert.strictEqual(S.admins[0].role, 'owner');
   assert.deepStrictEqual(nomeGrupo(S.admins[0].id), ['Acesso Completo']);
@@ -112,12 +112,12 @@ test('demais usuarios respeitam o perfil escolhido (padrao por default) e role a
   S.admins.push({ id: ++S.seq.a, empresa_id: 5, role: 'owner' });
   const dono = { role: 'owner' };
   let r = res();
-  await ctrl.criarAdmin(req({ email: 'b@x.com', senha: '123456' }, dono), r);
+  await ctrl.criarAdmin(req({ email: 'b@x.com', senha: '12345678' }, dono), r);
   const padrao = S.admins.find((a) => a.email === 'b@x.com');
   assert.strictEqual(r.code, 201);
   assert.deepStrictEqual([padrao.role, nomeGrupo(padrao.id)], ['operator', ['Usuário Padrão']]);
   r = res();
-  await ctrl.criarAdmin(req({ email: 'c@x.com', senha: '123456', perfil: 'administrador' }, dono), r);
+  await ctrl.criarAdmin(req({ email: 'c@x.com', senha: '12345678', perfil: 'administrador' }, dono), r);
   const adm = S.admins.find((a) => a.email === 'c@x.com');
   assert.deepStrictEqual([adm.role, nomeGrupo(adm.id)], ['owner', ['Acesso Completo']]);
 });
@@ -126,11 +126,11 @@ test('manager nao cria Administrador; perfil invalido = 400', async () => {
   reset();
   S.admins.push({ id: ++S.seq.a, empresa_id: 5, role: 'owner' });
   let r = res();
-  await ctrl.criarAdmin(req({ email: 'd@x.com', senha: '123456', perfil: 'administrador' }, { role: 'manager' }), r);
+  await ctrl.criarAdmin(req({ email: 'd@x.com', senha: '12345678', perfil: 'administrador' }, { role: 'manager' }), r);
   assert.strictEqual(r.code, 403);
   assert.strictEqual(S.admins.length, 1);
   r = res();
-  await ctrl.criarAdmin(req({ email: 'd@x.com', senha: '123456', perfil: 'root' }, { role: 'owner' }), r);
+  await ctrl.criarAdmin(req({ email: 'd@x.com', senha: '12345678', perfil: 'root' }, { role: 'owner' }), r);
   assert.strictEqual(r.code, 400);
 });
 
@@ -177,7 +177,7 @@ test('registro publico: dono vira owner vinculado em admin_empresas e Administra
   };
   process.env.JWT_SECRET = 'x';
   const r = res();
-  await registro.registrarEmpresa({ body: { nome: 'Empresa Nova', email: 'dono@x.com', senha: '123456', tipo_pessoa: 'PF', cpf: '529.982.247-25', telefone: '93991935695', cep: '68000000', logradouro: 'Rua X', numero: '1', bairro: 'Centro', cidade: 'Santarem', uf: 'PA' } }, r);
+  await registro.registrarEmpresa({ body: { nome: 'Empresa Nova', email: 'dono@x.com', senha: '12345678', tipo_pessoa: 'PF', cpf: '529.982.247-25', telefone: '93991935695', cep: '68000000', logradouro: 'Rua X', numero: '1', bairro: 'Centro', cidade: 'Santarem', uf: 'PA' } }, r);
   fakeDb.execute = origExec;
   assert.strictEqual(r.code, 201, JSON.stringify(r.body));
   const adminId = S.admins[0].id;

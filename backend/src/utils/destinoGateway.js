@@ -12,10 +12,40 @@ function v4ParaInt(ip) {
   return ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0;
 }
 
+/** Expande IPv6 (aceita `::` e cauda IPv4) em 8 grupos numericos; null se nao for IPv6 valido. */
+function v6Grupos(h) {
+  if (net.isIP(h) !== 6) return null;
+  let t = h.split("%")[0];
+  const cauda = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(t);
+  if (cauda) {
+    const [a, b, c, d] = cauda.slice(1).map(Number);
+    t = t.slice(0, cauda.index) + ((a << 8) | b).toString(16) + ":" + ((c << 8) | d).toString(16);
+  }
+  const [esq, dir] = t.split("::");
+  const e = esq ? esq.split(":") : [];
+  const d = dir === undefined ? [] : (dir ? dir.split(":") : []);
+  const meio = dir === undefined ? [] : new Array(8 - e.length - d.length).fill("0");
+  const g = [...e, ...meio, ...d].map((x) => parseInt(x, 16));
+  return g.length === 8 && g.every((x) => Number.isInteger(x)) ? g : null;
+}
+
+/** IPv4 embutido em IPv6 (::ffff:a.b.c.d, ::ffff:7f00:1, ::a.b.c.d compativel, 64:ff9b::/96 NAT64): devolve o IPv4. */
+function v4Embutido(g) {
+  const v4 = (x, y) => `${x >> 8}.${x & 255}.${y >> 8}.${y & 255}`;
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return v4(g[6], g[7]); // mapeado
+  if (g.slice(0, 6).every((x) => x === 0) && (g[6] || g[7]) && !(g[6] === 0 && g[7] === 1)) return v4(g[6], g[7]); // compativel
+  if (g[0] === 0x64 && g[1] === 0xff9b && g.slice(2, 6).every((x) => x === 0)) return v4(g[6], g[7]); // NAT64
+  return null;
+}
+
 function normalizar(ip) {
   let h = String(ip == null ? "" : ip).trim().toLowerCase().replace(/^\[|\]$/g, "");
-  const mapeado = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
-  if (mapeado) h = mapeado[1];
+  const g = v6Grupos(h);
+  if (g) {
+    const v4 = v4Embutido(g);
+    if (v4) return v4;
+    return g.map((x) => x.toString(16)).join(":"); // forma canonica completa (comparacoes e regex abaixo)
+  }
   return h;
 }
 
@@ -49,7 +79,8 @@ function ipBloqueado(ip, ifaces = os.networkInterfaces()) {
     const n = v4ParaInt(h);
     return docker.some((r) => ((n & r.mascara) >>> 0) === r.base);
   }
-  return h === "::" || h === "::1" || /^fe[89ab]/.test(h) || /^ff/.test(h);
+  // h ja vem expandido (8 grupos): ::, ::1, fe80::/10 (link-local) e ff00::/8 (multicast). fc00::/7 (ULA) segue aceito, como o IPv4 privado.
+  return h === "0:0:0:0:0:0:0:0" || h === "0:0:0:0:0:0:0:1" || /^fe[89ab][0-9a-f]?:/.test(h) || /^ff[0-9a-f]{0,2}:/.test(h);
 }
 
 /** IP do equipamento: precisa ser um IP literal (vira `nas.nasname`) e nao pode ser do servidor. */

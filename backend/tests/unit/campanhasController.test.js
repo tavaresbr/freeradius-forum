@@ -220,3 +220,22 @@ test('obter: devolve acao_disponivel conforme a migration 081 (o editor avisa qu
     });
   }
 });
+
+test('upload: id da URL so inteiro positivo e caminho sempre dentro de UPLOAD_ROOT', async () => {
+  const path = require('node:path');
+  const db = criarDb(() => [[{ id: 3 }]]);
+  const up = carregar('src/middleware/uploadCampanha.js', { db });
+  for (const id of ['../x', '3/../../4', '1abc', '0', '-1', '', '3.5', '%2e%2e', '3 ']) {
+    const res = criarRes();
+    let seguiu = false;
+    await up.validarCampanhaDoUpload(req({ params: { id } }), res, () => { seguiu = true; });
+    assert.strictEqual(res.statusCode, 400, `id ${JSON.stringify(id)}`);
+    assert.strictEqual(seguiu, false);
+    assert.strictEqual(up.dirDaCampanha(7, id), null);
+  }
+  assert.strictEqual(db.calls.length, 0);
+  const dir = up.dirDaCampanha(7, '3');
+  assert.ok(dir.startsWith(path.resolve(up.UPLOAD_ROOT) + path.sep));
+  assert.strictEqual(path.relative(up.UPLOAD_ROOT, dir), path.join('7', '3'));
+  assert.strictEqual(up.dirDaCampanha('abc', '3'), null);
+});

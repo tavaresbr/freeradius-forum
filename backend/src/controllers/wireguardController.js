@@ -392,6 +392,7 @@ exports.getClientConfig = async (req, res) => {
       ...linhasWifi(SSID),
 
       // O script NAO mexe em usuario nem senha do roteador: vale a senha que ele ja tem (cadastre-a no equipamento).
+      `# AVISO: se a conta admin do roteador estiver SEM senha, defina uma senha agora (Winbox > System > Users).`,
       `# --- Falta so: o wizard de Hotspot no painel ---`,
     ].join("\n");
 
