@@ -184,3 +184,83 @@ test('liberarUsuario (MAC sem sessao aberta): cliente novo recebe a senha normal
   assert.ok(r.password);
   assert.strictEqual(r.ja_conectado, undefined);
 });
+
+// ---- CoA falha / senha legada em username por MAC (varredura 2026-12, 6a leva) ----
+function montarPw({ coaOk, senhaAtual }) {
+  delete require.cache[require.resolve('../../src/utils/leadUtils.js')];
+  const notificacoes = [];
+  const db = criarDb(async (sql) => {
+    if (/^SELECT \* FROM planos/.test(sql)) return [[PLANO]];
+    if (/FROM radacct/.test(sql)) return [[{ 1: 1 }]];
+    if (/FROM radcheck WHERE username = \? AND attribute = 'Cleartext-Password'/.test(sql)) return [senhaAtual == null ? [] : [{ value: senhaAtual }]];
+    if (/FROM mikrotiks/.test(sql)) return [[{ end_hotspot: 'hotspot.local', ip: '10.0.0.1' }]];
+    return undefined;
+  });
+  const mod = carregar('src/controllers/mikrotikAPIController.js', { db, extras: {
+    'src/services/whatsappNotify.js': { notificarLiberacao: async (c) => { notificacoes.push(c); } },
+    'src/utils/coa.js': { upgradeSessaoCoA: async () => (coaOk ? { ok: true } : { ok: false, reason: 'x' }) },
+  } });
+  return { db, mod, notificacoes };
+}
+const quieto = async (fn) => { const l = console.log, w = console.warn; console.log = console.warn = () => {}; try { return await fn(); } finally { console.log = l; console.warn = w; } };
+
+test('liberarUsuario (MAC conectado + CoA falha): preserva a senha, nao a devolve e atualiza tempo/velocidade', async () => {
+  const { db, mod, notificacoes } = montarPw({ coaOk: false, senhaAtual: 'segredo9' });
+  const r = await quieto(() => mod.liberarUsuario({ mac: 'AA:BB:CC:DD:EE:FF', plano: 'Plano 1h', empresa_id: 5, telefone: '11988887777' }));
+  assert.strictEqual(r.password, null);
+  assert.strictEqual(r.ja_conectado, true);
+  assert.ok(!db.calls.some((c) => /^DELETE FROM radcheck/.test(c.sql)), 'nao recria o usuario');
+  assert.ok(!db.calls.some((c) => /UPDATE radcheck SET value = \? WHERE username = \? AND attribute = 'Cleartext-Password'/.test(c.sql)), 'senha intacta');
+  assert.ok(!db.calls.some((c) => /INSERT INTO radcheck/.test(c.sql) && c.params.includes('Cleartext-Password')));
+  assert.ok(db.calls.some((c) => /INSERT INTO radcheck .*'Max-All-Session'/.test(c.sql) && c.params.includes('3600')), 'tempo atualizado');
+  assert.ok(db.calls.some((c) => /radreply/.test(c.sql) && c.params.includes('1M/2M')), 'velocidade atualizada');
+  assert.ok(db.calls.some((c) => /INSERT INTO radusergroup/.test(c.sql)));
+  assert.strictEqual(notificacoes.length, 1);
+  assert.strictEqual(notificacoes[0].vars.password, '');
+  assert.strictEqual(notificacoes[0].vars.login_url, '');
+});
+
+test('liberarUsuario (MAC conectado + CoA falha + empilhar): soma o saldo e continua sem senha', async () => {
+  const { db, mod } = montarPw({ coaOk: false, senhaAtual: 'segredo9' });
+  const r = await quieto(() => mod.liberarUsuario({ mac: 'AA:BB:CC:DD:EE:FF', plano: 'Plano 1h', empresa_id: 5, empilharTempo: true }));
+  assert.strictEqual(r.password, null); assert.strictEqual(r.ja_conectado, true);
+  assert.ok(!db.calls.some((c) => /^DELETE FROM radcheck/.test(c.sql)));
+});
+
+test('liberarUsuario (COM CPF + CoA falha): comportamento antigo, recria com senha nova e devolve', async () => {
+  const { db, mod } = montarPw({ coaOk: false, senhaAtual: 'segredo9' });
+  const r = await quieto(() => mod.liberarUsuario({ mac: 'm', plano: 'Plano 1h', empresa_id: 5, cpf: '52998224725' }));
+  assert.ok(r.password && r.password !== 'segredo9');
+  assert.strictEqual(r.ja_conectado, undefined);
+  assert.ok(db.calls.some((c) => /^DELETE FROM radcheck/.test(c.sql)));
+});
+
+test('liberarUsuario (MAC conectado): senha legada (== MAC) e trocada por aleatoria sem ser devolvida', async () => {
+  for (const coaOk of [true, false]) {
+    for (const legada of ['e5_AA:BB:CC:DD:EE:FF', 'AA:BB:CC:DD:EE:FF']) {
+      const { db, mod, notificacoes } = montarPw({ coaOk, senhaAtual: legada });
+      const r = await quieto(() => mod.liberarUsuario({ mac: 'AA:BB:CC:DD:EE:FF', plano: 'Plano 1h', empresa_id: 5 }));
+      assert.strictEqual(r.password, null);
+      const up = db.calls.find((c) => /UPDATE radcheck SET value = \? WHERE username = \? AND attribute = 'Cleartext-Password'/.test(c.sql));
+      assert.ok(up, `senha legada ${legada} (coa=${coaOk}) regravada`);
+      assert.ok(up.params[0] !== legada && up.params[0].length >= 6);
+      assert.strictEqual(notificacoes[0].vars.password, '');
+      assert.ok(!db.calls.some((c) => /^DELETE FROM radcheck/.test(c.sql)));
+    }
+  }
+});
+
+test('liberarUsuario (MAC conectado): erro no meio da atualizacao nao cai na re-liberacao (nao troca a senha)', async () => {
+  delete require.cache[require.resolve('../../src/utils/leadUtils.js')];
+  const db = criarDb(async (sql) => {
+    if (/^SELECT \* FROM planos/.test(sql)) return [[PLANO]];
+    if (/FROM radacct/.test(sql)) return [[{ 1: 1 }]];
+    if (/'Max-All-Session' LIMIT 1/.test(sql)) throw new Error('db caiu');
+    return undefined;
+  });
+  const mod = carregar('src/controllers/mikrotikAPIController.js', { db, extras: {
+    'src/services/whatsappNotify.js': { notificarLiberacao: async () => {} },
+    'src/utils/coa.js': { upgradeSessaoCoA: async () => ({ ok: true }) } } });
+  await assert.rejects(() => quieto(() => mod.liberarUsuario({ mac: 'AA:BB:CC:DD:EE:FF', plano: 'Plano 1h', empresa_id: 5 })), /db caiu/);
+  assert.ok(!db.calls.some((c) => /^DELETE FROM radcheck/.test(c.sql)));
+});
