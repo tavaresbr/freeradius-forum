@@ -119,4 +119,4 @@ async function controllerPermitido(valor, { ifaces, lookup = dns.lookup } = {}) 
   return enderecos.some((e) => ipBloqueado(e.address, ifaces)) ? recusa : { ok: true };
 }
 
-module.exports = { ipBloqueado, ipGatewayValido, controllerPermitido };
+module.exports = { ipBloqueado, ipGatewayValido, controllerPermitido, normalizar };

@@ -22,6 +22,7 @@ const fakeDb = {
     if (/^INSERT INTO admins/.test(sql)) { const id = ++S.seq.a; S.admins.push({ id, empresa_id: p[0], email: p[1], password: p[2], nome: p[3], role: p[4] }); return [{ insertId: id }]; }
     if (/^INSERT INTO admin_empresas/.test(sql)) { S.ae.push({ admin_id: p[0], empresa_id: p[1], role: p[2] !== undefined ? p[2] : (sql.includes("'owner'") ? 'owner' : undefined) }); return [{ affectedRows: 1 }]; }
     if (/^SELECT id, email, nome, role, empresa_id FROM admins WHERE id = \?/.test(sql)) return [[S.admins.find((a) => a.id === Number(p[0]))]];
+    if (/^SELECT COUNT\(\*\) AS n FROM admin_empresas WHERE admin_id = \? AND empresa_id <> \?/.test(sql)) return [[{ n: S.ae.filter((x) => x.admin_id === p[0] && x.empresa_id !== p[1]).length }]];
     if (/^UPDATE admins SET email/.test(sql)) return [{ affectedRows: 1 }];
     if ((m = /^UPDATE admins SET role = \? WHERE id = \?/.exec(sql))) { S.admins.find((a) => a.id === p[1]).role = p[0]; return [{ affectedRows: 1 }]; }
     if (/COUNT\(DISTINCT a\.id\) AS n/.test(sql)) {

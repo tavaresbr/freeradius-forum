@@ -54,7 +54,7 @@ const UsuariosRadius = () => {
 
       carregarUsuarios();
     } catch (err) {
-      setStatus('Erro ao criar usuário ou vincular plano.');
+      setStatus(err?.response?.data?.error || err?.response?.data?.message || 'Erro ao criar usuário ou vincular plano.');
     }
   };
 

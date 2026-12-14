@@ -82,7 +82,7 @@ function montarFiltros(req) {
 exports.listarLogs = async (req, res) => {
   try {
     const page = Math.max(parseInt(req.query.page || "1", 10), 1);
-    const per_page = Math.min(Math.max(parseInt(req.query.per_page || "50", 10), 1), 500);
+    const per_page = Math.min(Math.max(parseInt(req.query.per_page || "50", 10), 1), 200);
     const offset = (page - 1) * per_page;
 
     const { whereClause, params } = montarFiltros(req);
@@ -153,6 +153,7 @@ exports.exportarCSV = async (req, res) => {
       ${JOINS_EMPRESA}
       ${whereClause}
       ORDER BY COALESCE(ra.acctstoptime, ra.acctstarttime) DESC
+      LIMIT 50000
       `,
       params
     );

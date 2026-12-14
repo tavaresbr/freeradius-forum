@@ -103,7 +103,7 @@ test('grupos-permissao (escrita) e branding global exigem exigeDonoPlataforma', 
 });
 
 function adminCtrl({ alvo, dono = false, totalEmpresa = 1 } = {}) {
-  const db = criarDb(async (sql) => (/COUNT\(\*\) AS total/.test(sql) ? [[{ total: totalEmpresa }]] : /dono_plataforma/.test(sql) ? [[{ n: 1 }]] : [{ insertId: 5, affectedRows: 1 }]));
+  const db = criarDb(async (sql) => (/COUNT\(\*\) AS total/.test(sql) ? [[{ total: totalEmpresa }]] : /dono_plataforma/.test(sql) ? [[{ n: 1 }]] : /FROM admin_empresas WHERE admin_id/.test(sql) ? [[{ n: 0 }]] : [{ insertId: 5, affectedRows: 1 }]));
   const modelo = {
     findById: async () => alvo, findAll: async () => [], create: async () => 5, update: async () => ({ affectedRows: 1 }),
     updatePassword: async () => {}, updateRole: async () => {}, remove: async () => ({ affectedRows: 1 }),

@@ -28,6 +28,19 @@ async function podeMexerEmSuper(req, alvo) {
   return ehDonoPlataforma(req.user.id, req.user.role);
 }
 
+// Admin vinculado a OUTRA empresa alem da do ator: mexer em e-mail/senha/perfil ou excluir afetaria o acesso dele
+// a empresa alheia. So o dono da plataforma (ou o proprio usuario, na propria conta) faz isso.
+const MSG_OUTRA_EMPRESA = "Este usuário também atua em outra empresa. Peça ao suporte da plataforma.";
+async function atuaEmOutraEmpresa(req, alvo) {
+  if (Number(alvo.id) === Number(req.user.id)) return false;
+  if (await ehDonoPlataforma(req.user.id, req.user.role)) return false;
+  const [[r]] = await db.execute(
+    "SELECT COUNT(*) AS n FROM admin_empresas WHERE admin_id = ? AND empresa_id <> ?",
+    [alvo.id, req.empresa_id]
+  );
+  return Number(r && r.n) > 0;
+}
+
 const listarAdmins = async (req, res) => {
   // super_admin sem empresa selecionada pode ver a base inteira (opt-in
   // explicito); demais ficam escopados a propria empresa pelo model.
@@ -150,6 +163,14 @@ const atualizarAdmin = async (req, res) => {
     return res.status(403).json({ message: "Apenas o dono da plataforma pode promover a super admin" });
   }
 
+  // Mudancas sensiveis (e-mail, senha, role, perfil) em quem tambem atua em outra empresa: recusadas.
+  const perfilAtual = perfil !== undefined ? await perfilDoAdmin(db, alvo.id) : null;
+  const sensivel = !!senha || String(email) !== String(alvo.email) || (role && role !== alvo.role) ||
+    (perfil !== undefined && perfil !== perfilAtual);
+  if (sensivel && (await atuaEmOutraEmpresa(req, alvo))) {
+    return res.status(403).json({ message: MSG_OUTRA_EMPRESA });
+  }
+
   // Troca de perfil: so Administrador concede Administrador, e a empresa nunca fica sem um.
   let mudarPerfil = false;
   if (perfil !== undefined) {
@@ -200,6 +221,11 @@ const deletarAdmin = async (req, res) => {
   }
   if (!(await podeMexerEmSuper(req, alvo))) {
     return res.status(403).json({ message: "Apenas o dono da plataforma pode remover outro super admin" });
+  }
+
+  // Quem tambem atua em outra empresa nao e' excluido por aqui (apagaria a conta dele nas duas).
+  if (await atuaEmOutraEmpresa(req, alvo)) {
+    return res.status(403).json({ message: MSG_OUTRA_EMPRESA });
   }
 
   // Nao remove o ultimo Administrador da empresa.

@@ -1,6 +1,8 @@
 // backend/src/controllers/radiusController.js
 const db = require('../../db');
 const { temPrefixo } = require('../utils/usernameRadius');
+const { temPermissaoModulo } = require('../utils/permissaoAdmin');
+const { verificarSaldoRadius } = require('../utils/leadUtils');
 
 // Cria um novo usuário no FreeRADIUS com isolamento por empresa
 async function criarUsuarioRadius(req, res) {
@@ -68,10 +70,24 @@ const vincularPlano = async (req, res) => {
     }
 
     const [[plano]] = await db.query(
-      'SELECT id, nome, velocidade_down, velocidade_up, duracao_minutos, mikrotik_id, shared_users FROM planos WHERE id = ? AND empresa_id = ?',
+      'SELECT id, nome, valor, ativo, velocidade_down, velocidade_up, duracao_minutos, mikrotik_id, shared_users FROM planos WHERE id = ? AND empresa_id = ?',
       [planoId, req.empresa_id]
     );
     if (!plano) return res.status(404).json({ error: 'Plano não encontrado' });
+    if (Number(plano.ativo) !== 1) return res.status(400).json({ error: 'Plano inativo.' });
+
+    // O Usuario Padrao (so tem `radius`) nao libera plano pago nem reinicia a franquia de quem ja tem acesso:
+    // so Administrador (permissao `configuracoes`) ou super_admin.
+    const ehAdministrador = await temPermissaoModulo(req, 'configuracoes', 'ver');
+    if (!ehAdministrador) {
+      if (Number(plano.valor) > 0) {
+        return res.status(403).json({ error: 'Somente um Administrador pode vincular plano pago.' });
+      }
+      const saldo = await verificarSaldoRadius(username);
+      if (saldo && saldo.existe && saldo.temSaldo) {
+        return res.status(403).json({ error: 'Somente um Administrador pode reiniciar o acesso de um usuário que ainda tem tempo.' });
+      }
+    }
 
     const tempoSegundos = plano.duracao_minutos * 60;
 

@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from "react";
 import Moldura from "../../components/admin/Moldura";
 import usePrivacidade from "../../hooks/usePrivacidade";
+import { useAuth } from "../../contexts/AuthContext";
 
 const LIMITE = 50;
 
 export default function LgpdCadastros({ embutido = false }) {
   const { ligada: privacidade } = usePrivacidade();
+  const { hasPermission } = useAuth();
+  const podeExportar = hasPermission("configuracoes", "ver"); // exportar: so Administrador
   const [registros, setRegistros] = useState([]);
   const [total, setTotal] = useState(0);
   const [pagina, setPagina] = useState(1);
@@ -79,6 +82,10 @@ export default function LgpdCadastros({ embutido = false }) {
       const r = await fetch("/api/auth/download-token?para=leads", {
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (r.status === 403) {
+        alert("Somente um Administrador pode exportar os cadastros.");
+        return;
+      }
       if (!r.ok) throw new Error("token");
       const { token: dl } = await r.json();
       const qs = queryFiltros();
@@ -95,6 +102,7 @@ export default function LgpdCadastros({ embutido = false }) {
     setMsgContatos({ tipo: "", texto: "" });
     try {
       const t = await fetch("/api/auth/download-token?para=leads", { headers: { Authorization: `Bearer ${token}` } });
+      if (t.status === 403) throw new Error("Somente um Administrador pode exportar contatos.");
       if (!t.ok) throw new Error("Sessão expirada. Faça login novamente.");
       const { token: dl } = await t.json();
       const qs = new URLSearchParams(queryFiltros());
@@ -162,6 +170,7 @@ export default function LgpdCadastros({ embutido = false }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {podeExportar && (<>
             <div className="relative">
               <button
                 onClick={() => setMenuContatos((v) => !v)}
@@ -188,6 +197,7 @@ export default function LgpdCadastros({ embutido = false }) {
             >
               {filtrosAtivos ? "Exportar CSV (filtrado)" : "Exportar CSV"}
             </button>
+            </>)}
           </div>
         </div>
         {msgContatos.texto && (

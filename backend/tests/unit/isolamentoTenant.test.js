@@ -12,7 +12,7 @@ const TABELAS_USERNAME = /\b(radcheck|radreply|radusergroup|radpostauth)\b/;
 function handlerPadrao(sql) {
   if (/COUNT\(\*\) as (\w+)/i.test(sql)) return [[{ total_pagamentos: 0, pagamentos_24h: 0, total_usuarios: 0, total_mikrotiks: 0, total: 0 }]];
   if (/^SELECT .*FROM radius_users WHERE username/i.test(sql)) return [[{ id: 1 }]];
-  if (/^SELECT .*FROM planos WHERE id/i.test(sql)) return [[{ id: 1, nome: 'p', velocidade_down: 2, velocidade_up: 1, duracao_minutos: 60, mikrotik_id: 3 }]];
+  if (/^SELECT .*FROM planos WHERE id/i.test(sql)) return [[{ id: 1, nome: 'p', velocidade_down: 2, velocidade_up: 1, duracao_minutos: 60, mikrotik_id: 3, ativo: 1, valor: 0 }]];
   if (/^(UPDATE|DELETE)/i.test(sql)) return [{ affectedRows: 1 }];
   return undefined;
 }

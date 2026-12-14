@@ -3,6 +3,7 @@ const multer = require("multer");
 const path = require("path");
 const { promocaoLimiter } = require("../middleware/rateLimiters");
 const ctrl = require("../controllers/importacaoController");
+const exigeRecurso = require("../middleware/recurso");
 
 const router = express.Router();
 
@@ -40,6 +41,6 @@ router.post("/planilha/importar", comArquivo, ctrl.importarPlanilha);
 router.post("/google/importar", promocaoLimiter, comContatos, ctrl.importarGoogle);
 router.post("/outlook/importar", promocaoLimiter, comContatos, ctrl.importarOutlook);
 router.post("/icloud/importar", promocaoLimiter, comContatos, ctrl.importarIcloud);
-router.post("/whatsapp/importar", promocaoLimiter, ctrl.importarWhatsapp);
+router.post("/whatsapp/importar", exigeRecurso("whatsapp"), promocaoLimiter, ctrl.importarWhatsapp);
 
 module.exports = router;
