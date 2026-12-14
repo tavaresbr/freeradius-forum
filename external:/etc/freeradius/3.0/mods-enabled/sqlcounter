@@ -13,6 +13,11 @@ sqlcounter dailycounter {
     query = "SELECT IFNULL(SUM(IF(acctstoptime IS NULL, UNIX_TIMESTAMP() - UNIX_TIMESTAMP(acctstarttime), acctsessiontime)), 0) FROM radacct WHERE username='%{tolower:%{%{Stripped-User-Name}:-%{User-Name}}}' AND DATE(acctstarttime) = CURDATE()"
 }
 
+# totalcounter: tempo usado DESDE A ULTIMA LIBERACAO. O backend renova a franquia gravando
+# radius_users.liberado_em = NOW() e nao apaga mais o radacct (historico Marco Civil), entao a
+# soma so conta sessoes com acctstarttime >= liberado_em (mesma conta de leadUtils.verificarSaldoRadius
+# e de radiusController.listarSessoesAtivas). Usuario sem linha/sem liberado_em: conta tudo ('1970').
+# Sessao aberta conta ate agora. Conferir: freeradius -XC
 sqlcounter totalcounter {
     sql_module_instance = sql
     dialect = mysql
@@ -25,5 +30,5 @@ sqlcounter totalcounter {
     reset = never
     cacheable = no
 
-    query = "SELECT IFNULL(SUM(IF(acctstoptime IS NULL, UNIX_TIMESTAMP() - UNIX_TIMESTAMP(acctstarttime), acctsessiontime)), 0) FROM radacct WHERE username='%{tolower:%{%{Stripped-User-Name}:-%{User-Name}}}'"
+    query = "SELECT IFNULL(SUM(IF(acctstoptime IS NULL, UNIX_TIMESTAMP() - UNIX_TIMESTAMP(acctstarttime), acctsessiontime)), 0) FROM radacct WHERE username='%{tolower:%{%{Stripped-User-Name}:-%{User-Name}}}' AND acctstarttime >= IFNULL((SELECT MAX(liberado_em) FROM radius_users WHERE username='%{tolower:%{%{Stripped-User-Name}:-%{User-Name}}}'), '1970-01-01 00:00:00')"
 }
