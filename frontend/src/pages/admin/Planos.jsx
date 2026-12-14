@@ -15,8 +15,8 @@ export default function Planos() {
     descricao: "",
     duracao: 1,
     valor: "0,00",
-    velocidade_download: 0,
-    velocidade_upload: 0,
+    velocidade_download: "",
+    velocidade_upload: "",
     mikrotik_id: "",
     address_pool: "default-dhcp",
     shared_users: 10,
@@ -84,12 +84,15 @@ export default function Planos() {
           ativo: form.ativo,
         }),
       });
-      if (!res.ok) throw new Error("Erro ao salvar plano");
+      if (!res.ok) {
+        const corpo = await res.json().catch(() => ({}));
+        throw new Error(corpo.error || "Erro ao salvar plano");
+      }
       setShowModal(false);
       setEditando(null);
       carregarPlanos();
     } catch (err) {
-      alert("Erro ao salvar plano.");
+      alert(err.message || "Erro ao salvar plano.");
     }
   };
 
@@ -165,8 +168,8 @@ export default function Planos() {
               descricao: "",
               duracao: 1,
               valor: "0,00",
-              velocidade_download: 0,
-              velocidade_upload: 0,
+              velocidade_download: "",
+              velocidade_upload: "",
               mikrotik_id: "",
               address_pool: "default-dhcp",
               shared_users: 10,
@@ -267,7 +270,7 @@ export default function Planos() {
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="block text-sm text-gray-400 mb-1">Duração (minutos)</label> 
-            <input type="number" className="w-full bg-[#0d1117] border border-gray-700 text-white px-3 py-2 rounded focus:outline-none focus:border-blue-500" value={form.duracao} onChange={(e) => setForm({ ...form, duracao: e.target.value })} />
+            <input type="number" min="1" required className="w-full bg-[#0d1117] border border-gray-700 text-white px-3 py-2 rounded focus:outline-none focus:border-blue-500" value={form.duracao} onChange={(e) => setForm({ ...form, duracao: e.target.value })} />
           </div>
           <div>
             <label className="block text-sm text-gray-400 mb-1">Valor (R$)</label>
@@ -277,11 +280,11 @@ export default function Planos() {
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="block text-sm text-gray-400 mb-1">Download (Mbps)</label>
-            <input type="number" className="w-full bg-[#0d1117] border border-gray-700 text-white px-3 py-2 rounded focus:outline-none focus:border-blue-500" value={form.velocidade_download} onChange={(e) => setForm({ ...form, velocidade_download: e.target.value })} />
+            <input type="number" min="1" max="10000" required className="w-full bg-[#0d1117] border border-gray-700 text-white px-3 py-2 rounded focus:outline-none focus:border-blue-500" value={form.velocidade_download} onChange={(e) => setForm({ ...form, velocidade_download: e.target.value })} />
           </div>
           <div>
             <label className="block text-sm text-gray-400 mb-1">Upload (Mbps)</label>
-            <input type="number" className="w-full bg-[#0d1117] border border-gray-700 text-white px-3 py-2 rounded focus:outline-none focus:border-blue-500" value={form.velocidade_upload} onChange={(e) => setForm({ ...form, velocidade_upload: e.target.value })} />
+            <input type="number" min="1" max="10000" required className="w-full bg-[#0d1117] border border-gray-700 text-white px-3 py-2 rounded focus:outline-none focus:border-blue-500" value={form.velocidade_upload} onChange={(e) => setForm({ ...form, velocidade_upload: e.target.value })} />
           </div>
         </div>
         <div>
