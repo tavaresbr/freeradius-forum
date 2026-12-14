@@ -44,12 +44,41 @@ const hashCurto = (v) => crypto.createHash('sha256').update(String(v || '').toLo
 function macValidoDoCorpo(req) {
   return normalizarMac((req.body && req.body.mac) || '').toLowerCase().replace(/[^0-9a-f]/g, '');
 }
+// MACs DISTINTOS com falha por IP na janela (memoria do processo, podada por tempo e tamanho). O teto ampliado
+// por IP so vale enquanto o IP tem poucos MACs diferentes errando (NAT legitimo); quem manda um MAC aleatorio a
+// cada tentativa passa de MAX_MACS_NAT e volta ao limite base. O corpo e' do cliente, entao o multiplicador nao
+// pode depender do MAC valido ser apenas "presente".
+const MAX_MACS_NAT = 3;
+const MAX_IPS_RASTREADOS = 20000;
+const macsPorIp = new Map(); // chave do IP -> { ate, macs:Set }
+function podarMacs(agora) {
+  for (const [k, v] of macsPorIp) if (v.ate <= agora) macsPorIp.delete(k);
+  while (macsPorIp.size > MAX_IPS_RASTREADOS) macsPorIp.delete(macsPorIp.keys().next().value);
+}
+function registrarMacComFalha(chave, mac, windowMs) {
+  const agora = Date.now();
+  let e = macsPorIp.get(chave);
+  if (!e || e.ate <= agora) { e = { ate: agora + windowMs, macs: new Set() }; macsPorIp.set(chave, e); }
+  if (e.macs.size < 50) e.macs.add(mac);
+  if (macsPorIp.size > MAX_IPS_RASTREADOS) podarMacs(agora);
+}
+function macsDistintosDoIp(chave) {
+  const e = macsPorIp.get(chave);
+  return e && e.ate > Date.now() ? e.macs.size : 0;
+}
 function falhasPorIpEAparelho({ windowMs, limit, handler, extra }) {
   const base = { windowMs, standardHeaders: true, legacyHeaders: false, skipSuccessfulRequests: true, handler };
+  const chaveIp = (req) => `ip:${ipKeyGenerator(req.ip)}`;
+  // Conta o MAC de toda resposta de falha (>= 400) para decidir o teto das proximas requisicoes.
+  const rastrear = (req, res, next) => {
+    const mac = macValidoDoCorpo(req);
+    if (mac) res.on('finish', () => { if (res.statusCode >= 400) registrarMacComFalha(chaveIp(req), mac, windowMs); });
+    next();
+  };
   const porIp = rateLimit({
     ...base,
-    limit: (req) => (macValidoDoCorpo(req) ? limit * 10 : limit),
-    keyGenerator: (req) => `ip:${ipKeyGenerator(req.ip)}`,
+    limit: (req) => (macValidoDoCorpo(req) && macsDistintosDoIp(chaveIp(req)) <= MAX_MACS_NAT ? limit * 10 : limit),
+    keyGenerator: chaveIp,
   });
   const porAparelho = rateLimit({
     ...base,
@@ -57,7 +86,7 @@ function falhasPorIpEAparelho({ windowMs, limit, handler, extra }) {
     skip: (req) => !macValidoDoCorpo(req),
     keyGenerator: (req) => `dev:${ipKeyGenerator(req.ip)}|${macValidoDoCorpo(req)}${extra ? `|${hashCurto(extra(req))}` : ''}`,
   });
-  return [porIp, porAparelho];
+  return [rastrear, porIp, porAparelho];
 }
 
 // Cartao no hotspot (POST /api/pagamentos/gerar-cartao): endpoint publico que cobra na conta MP da empresa.
@@ -311,4 +340,4 @@ const cpfLookupPorIp = rateLimit({
 
 const cpfLookupLimiters = [cpfLookupPorIp, cpfLookupPorDispositivo, cpfLookupPorCpf];
 
-module.exports = { sugestaoIaLimiter, novaConversaLimiter, whatsappWebhookLimiter, atendimentoEnvioLimiter, cartaoHotspotLimiters, voucherFalhasLimiters, cupomFalhasLimiter, loginLimiter, loginPorContaLimiter, registroLimiter, cnpjLookupLimiter, cepLookupLimiter, sitePedidoLimiter, cartaoAssinaturaLimiter, publicApiLimiter, cadastroPortalLimiter, leituraPortalLimiter, campanhaMetricaLimiter, promocaoLimiter, dominioLimiter, updateCheckLimiter, cpfLookupLimiters };
+module.exports = { __macsPorIp: macsPorIp, falhasPorIpEAparelho, sugestaoIaLimiter, novaConversaLimiter, whatsappWebhookLimiter, atendimentoEnvioLimiter, cartaoHotspotLimiters, voucherFalhasLimiters, cupomFalhasLimiter, loginLimiter, loginPorContaLimiter, registroLimiter, cnpjLookupLimiter, cepLookupLimiter, sitePedidoLimiter, cartaoAssinaturaLimiter, publicApiLimiter, cadastroPortalLimiter, leituraPortalLimiter, campanhaMetricaLimiter, promocaoLimiter, dominioLimiter, updateCheckLimiter, cpfLookupLimiters };

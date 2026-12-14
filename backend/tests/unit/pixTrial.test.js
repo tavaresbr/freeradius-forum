@@ -129,13 +129,13 @@ test('pix-trial: a 2a chamada do MESMO pagamento (depois de liberado) nao regrav
   assert.strictEqual(estado2.acesso, 0);
 });
 
-test('pix-trial: o limite de 2 trials/24h tambem vale por MAC (trocar de CPF nao contorna)', async () => {
+test('pix-trial: o limite de 2 trials/24h vale por CPF e empresa (MAC de outra pessoa nao conta mais)', async () => {
   const agora = new Date().toISOString();
   const { mod, estado } = montar({ trials: [{ id: 1, status: 'aguardando', trial_liberado_em: agora }, { id: 2, status: 'aguardando', trial_liberado_em: agora }] });
   const res = await chamar(mod, BOM);
   assert.strictEqual(res.statusCode, 429);
   assert.strictEqual(estado.acesso, 0);
-  assert.deepStrictEqual(estado.paramsTrials, ['52998224725', 'aa:bb:cc:dd:ee:ff']);
+  assert.deepStrictEqual(estado.paramsTrials, [5, '52998224725']);
 });
 
 test('PIX gerar: CPF com digitos verificadores invalidos => 400 antes de qualquer cobranca', async () => {
