@@ -1,13 +1,81 @@
 "use strict";
 
 const db = require("../../db");
-const { execFileSync } = require("child_process");
+const childProcess = require("child_process");
 const { idSeguro } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 
 const PROJECT_ROOT = "/var/www/hotspot";
 const BACKUPS_DIR = path.join(PROJECT_ROOT, "backups");
+
+const MAX_SAIDA = 1024 * 1024; // so guardamos o final da saida/erro (mensagens), nunca o dump
+
+/**
+ * Executa um comando SEM shell e sem bloquear o event loop.
+ * opts: { cwd, env, timeout (ms), inputFile (stdin), umask077 }
+ * Expira => mata o processo e rejeita com err.code === "ETIMEDOUT".
+ */
+function executar(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const timeout = opts.timeout || 600000;
+    let comando = cmd;
+    let argv = args || [];
+    if (opts.umask077) {
+      comando = "sh";
+      argv = ["-c", 'umask 077; exec "$@"', "sh", cmd, ...argv];
+    }
+    let entrada = null;
+    let stdio = ["ignore", "pipe", "pipe"];
+    if (opts.inputFile) {
+      entrada = fs.openSync(opts.inputFile, "r");
+      stdio = [entrada, "pipe", "pipe"];
+    }
+    const fechar = () => { if (entrada !== null) { try { fs.closeSync(entrada); } catch {} entrada = null; } };
+    let filho;
+    try {
+      filho = childProcess.spawn(comando, argv, { cwd: opts.cwd, env: opts.env || process.env, stdio });
+    } catch (e) { fechar(); return reject(e); }
+    let stderr = "";
+    let stdout = "";
+    let expirou = false;
+    let terminou = false;
+    const junta = (atual, d) => (atual + d).slice(-MAX_SAIDA);
+    if (filho.stdout) filho.stdout.on("data", (d) => { stdout = junta(stdout, d); });
+    if (filho.stderr) filho.stderr.on("data", (d) => { stderr = junta(stderr, d); });
+    const timer = setTimeout(() => {
+      expirou = true;
+      try { filho.kill("SIGKILL"); } catch {}
+    }, timeout);
+    const fim = (err) => {
+      if (terminou) return;
+      terminou = true;
+      clearTimeout(timer);
+      fechar();
+      if (err) return reject(err);
+      resolve({ stdout, stderr });
+    };
+    filho.on("error", (e) => fim(e));
+    filho.on("close", (code, signal) => {
+      if (expirou) {
+        const e = new Error(`${cmd} excedeu o tempo limite de ${Math.round(timeout / 1000)}s`);
+        e.code = "ETIMEDOUT";
+        return fim(e);
+      }
+      if (code !== 0) {
+        const e = new Error(`${cmd} terminou com codigo ${code ?? signal}: ${String(stderr).trim().slice(-500)}`);
+        e.code = code;
+        return fim(e);
+      }
+      fim(null);
+    });
+  });
+}
+
+const MODO_DIR = 0o700;
+const MODO_ARQ = 0o600;
+const TIMEOUT_DUMP = 30 * 60 * 1000;
+const TIMEOUT_TAR = 30 * 60 * 1000;
 
 /**
  * Internal helper — creates a backup without req/res.
@@ -16,21 +84,27 @@ const BACKUPS_DIR = path.join(PROJECT_ROOT, "backups");
 async function criarBackupInterno(updateId, tipo) {
   if (updateId && !idSeguro(updateId)) throw new Error("update_id inválido");
 
-  // Ensure backups directory exists
-  if (!fs.existsSync(BACKUPS_DIR)) {
-    fs.mkdirSync(BACKUPS_DIR, { recursive: true });
-  }
+  // Ensure backups directory exists (so o dono le: o dump tem hashes, tokens e CPFs)
+  fs.mkdirSync(BACKUPS_DIR, { recursive: true, mode: MODO_DIR });
+  try { fs.chmodSync(BACKUPS_DIR, MODO_DIR); } catch {}
 
   // Build backup directory name
   const now = new Date();
   const pad = (n) => String(n).padStart(2, "0");
   const timestamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  const dirName = updateId ? String(updateId) : `manual-${timestamp}`;
-  const backupDir = path.join(BACKUPS_DIR, dirName);
-
-  if (!fs.existsSync(backupDir)) {
-    fs.mkdirSync(backupDir, { recursive: true });
+  // Diretorio SEMPRE novo por execucao: um retry nunca sobrescreve o backup bom anterior.
+  const base = updateId ? `${updateId}-${timestamp}` : `manual-${timestamp}`;
+  let backupDir = path.join(BACKUPS_DIR, base);
+  for (let i = 1; ; i++) {
+    try {
+      fs.mkdirSync(backupDir, { mode: MODO_DIR }); // sem recursive: falha se ja existe
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST" || i > 50) throw e;
+      backupDir = path.join(BACKUPS_DIR, `${base}-${i}`);
+    }
   }
+  try { fs.chmodSync(backupDir, MODO_DIR); } catch {}
 
   // Paths
   const dbDumpPath = path.join(backupDir, "database.sql");
@@ -45,13 +119,17 @@ async function criarBackupInterno(updateId, tipo) {
 
   // senha por variavel de ambiente: nunca na linha de comando (aparece em ps e nas mensagens de erro)
   try {
-    execFileSync("mysqldump", ["-h", host, "-P", String(port), "-u", String(user), `--result-file=${dbDumpPath}`, String(dbName)], {
-      stdio: "pipe",
+    await executar("mysqldump", ["-h", host, "-P", String(port), "-u", String(user), `--result-file=${dbDumpPath}`, String(dbName)], {
       env: { ...process.env, MYSQL_PWD: password || "" },
+      timeout: TIMEOUT_DUMP,
+      umask077: true,
     });
-  } catch {
-    throw new Error("Falha ao exportar o banco (mysqldump)");
+  } catch (e) {
+    throw new Error(e && e.code === "ETIMEDOUT"
+      ? "Falha ao exportar o banco (mysqldump): tempo limite excedido"
+      : "Falha ao exportar o banco (mysqldump)");
   }
+  try { fs.chmodSync(dbDumpPath, MODO_ARQ); } catch {}
 
   // --- Zip project files ---
   // Files/dirs to include (relative to PROJECT_ROOT), excluding node_modules
@@ -67,7 +145,12 @@ async function criarBackupInterno(updateId, tipo) {
     .filter((t) => fs.existsSync(path.join(PROJECT_ROOT, t)))
     ;
 
-  execFileSync("tar", ["czf", filesZipPath, "--exclude=*/node_modules/*", ...includeTargets], { stdio: "pipe", cwd: PROJECT_ROOT });
+  await executar("tar", ["czf", filesZipPath, "--exclude=*/node_modules/*", ...includeTargets], {
+    cwd: PROJECT_ROOT,
+    timeout: TIMEOUT_TAR,
+    umask077: true,
+  });
+  try { fs.chmodSync(filesZipPath, MODO_ARQ); } catch {}
 
   // --- Record in DB ---
   const tipoFinal = tipo || (updateId ? "pre_update" : "manual");
@@ -84,4 +167,4 @@ async function criarBackupInterno(updateId, tipo) {
   };
 }
 
-module.exports = { criarBackupInterno };
+module.exports = { criarBackupInterno, executar, BACKUPS_DIR, PROJECT_ROOT };

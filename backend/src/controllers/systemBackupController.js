@@ -1,12 +1,11 @@
 "use strict";
 
 const db = require("../../db");
-const { execSync, execFileSync } = require("child_process");
 const { idSeguro } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 const jwt = require("jsonwebtoken");
-const { criarBackupInterno } = require("./systemBackupController.internal");
+const { criarBackupInterno, executar } = require("./systemBackupController.internal");
 const { ehDonoPlataforma } = require("../utils/donoPlataforma");
 
 const PROJECT_ROOT = "/var/www/hotspot";
@@ -78,7 +77,13 @@ async function criarBackup(req, res) {
 // ---------------------------------------------------------------------------
 // POST /api/system/backups/:id/restaurar
 // ---------------------------------------------------------------------------
+let restoreEmAndamento = false;
+
 async function restaurarBackup(req, res) {
+  if (restoreEmAndamento) {
+    return res.status(409).json({ message: "Já existe uma restauração em andamento. Aguarde terminar." });
+  }
+  restoreEmAndamento = true;
   try {
     const { id } = req.params;
 
@@ -118,27 +123,23 @@ async function restaurarBackup(req, res) {
     const password = process.env.DB_PASSWORD;
     const dbName = process.env.DB_NAME;
 
-    const entrada = fs.openSync(backup.db_dump_path, "r");
-    try {
-      execFileSync("mysql", ["-h", host, "-P", String(port), "-u", String(user), String(dbName)], {
-        stdio: [entrada, "pipe", "pipe"],
-        env: { ...process.env, MYSQL_PWD: password || "" },
-      });
-    } finally {
-      fs.closeSync(entrada);
-    }
+    await executar("mysql", ["-h", host, "-P", String(port), "-u", String(user), String(dbName)], {
+      inputFile: backup.db_dump_path,
+      env: { ...process.env, MYSQL_PWD: password || "" },
+      timeout: 30 * 60 * 1000,
+    });
 
     // --- Restore files ---
     if (backup.files_zip_path.endsWith(".tar.gz")) {
-      execFileSync("tar", ["xzf", backup.files_zip_path, "-C", PROJECT_ROOT], { stdio: "pipe" });
+      await executar("tar", ["xzf", backup.files_zip_path, "-C", PROJECT_ROOT], { timeout: 30 * 60 * 1000 });
     } else {
-      execFileSync("unzip", ["-o", backup.files_zip_path, "-d", PROJECT_ROOT], { stdio: "pipe" });
+      await executar("unzip", ["-o", backup.files_zip_path, "-d", PROJECT_ROOT], { timeout: 30 * 60 * 1000 });
     }
 
     // --- Rebuild frontend ---
-    execSync("npm run build", {
+    await executar("npm", ["run", "build"], {
       cwd: path.join(PROJECT_ROOT, "frontend"),
-      stdio: "pipe",
+      timeout: 10 * 60 * 1000,
     });
 
     // Respond before restarting
@@ -149,15 +150,17 @@ async function restaurarBackup(req, res) {
 
     // Restart PM2 after response is sent
     setTimeout(() => {
-      try {
-        execSync("pm2 restart all", { stdio: "pipe" });
-      } catch (restartErr) {
+      executar("pm2", ["restart", "all"], { timeout: 60000 }).catch((restartErr) => {
         console.error("Erro ao reiniciar PM2:", restartErr);
-      }
+      });
     }, 1500);
   } catch (err) {
     console.error("Erro ao restaurar backup:", err);
-    res.status(500).json({ message: "Erro ao restaurar backup" });
+    res.status(500).json({
+      message: err && err.code === "ETIMEDOUT" ? "Restauração excedeu o tempo limite" : "Erro ao restaurar backup",
+    });
+  } finally {
+    restoreEmAndamento = false;
   }
 }
 

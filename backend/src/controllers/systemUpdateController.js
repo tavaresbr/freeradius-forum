@@ -2,15 +2,17 @@
 
 const db = require("../../db");
 const mysql = require("mysql2/promise");
-const { execSync, execFileSync } = require("child_process");
 const { idSeguro, resolverArquivoUpdate } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 const axios = require("axios");
-const { criarBackupInterno } = require("./systemBackupController.internal");
+const { criarBackupInterno, executar } = require("./systemBackupController.internal");
 const { conferirAssinatura, urlServidorSegura } = require("../utils/assinaturaUpdate");
 
 const PROJECT_ROOT = "/var/www/hotspot";
+const TIMEOUT_NPM = 10 * 60 * 1000;
+const TIMEOUT_BUILD = 10 * 60 * 1000;
+let applyEmAndamento = false;
 
 // ---------------------------------------------------------------------------
 // Log helper - persiste cada etapa em update_apply_logs para debugging posterior.
@@ -126,6 +128,19 @@ async function verificarAtualizacoes(req, res) {
 // Body: { email, update_id }
 // ---------------------------------------------------------------------------
 async function aplicarAtualizacao(req, res) {
+  // Um apply por vez: dois em paralelo gravariam arquivos e rodariam migrations em cima um do outro.
+  if (applyEmAndamento) {
+    return res.status(409).json({ success: false, message: "Já existe uma atualização sendo aplicada. Aguarde terminar." });
+  }
+  applyEmAndamento = true;
+  try {
+    return await aplicarAtualizacaoInterno(req, res);
+  } finally {
+    applyEmAndamento = false;
+  }
+}
+
+async function aplicarAtualizacaoInterno(req, res) {
   const { email, update_id } = req.body || {};
   try {
     if (!update_id || !idSeguro(update_id)) {
@@ -218,8 +233,8 @@ async function aplicarAtualizacao(req, res) {
           // senao o daemon nao consegue ler e falha no restart.
           if (isExternal && filePath.startsWith("/etc/freeradius/")) {
             try {
-              execFileSync("chown", ["freerad:freerad", filePath], { stdio: "pipe" });
-              execFileSync("chmod", ["640", filePath], { stdio: "pipe" });
+              await executar("chown", ["freerad:freerad", filePath], { timeout: 30000 });
+              await executar("chmod", ["640", filePath], { timeout: 30000 });
             } catch (chownErr) {
               await logApply(update_id, "arquivos", "aviso",
                 `chown/chmod falhou em ${filePath}: ${chownErr.message}`);
@@ -245,7 +260,7 @@ async function aplicarAtualizacao(req, res) {
     if (freeradiusChanged) {
       await logApply(update_id, "freeradius", "info", "Configs do FreeRADIUS alteradas, reiniciando daemon");
       try {
-        execSync("systemctl restart freeradius", { stdio: "pipe" });
+        await executar("systemctl", ["restart", "freeradius"], { timeout: 120000 });
         await logApply(update_id, "freeradius", "ok", "FreeRADIUS reiniciado com sucesso");
       } catch (radErr) {
         await logApply(update_id, "freeradius", "erro",
@@ -273,9 +288,9 @@ async function aplicarAtualizacao(req, res) {
     if (backendPackageChanged) {
       await logApply(update_id, "npm_backend", "info", "backend/package.json mudou, rodando npm install");
       try {
-        execSync("npm install --production", {
+        await executar("npm", ["install", "--production"], {
           cwd: path.join(PROJECT_ROOT, "backend"),
-          stdio: "pipe",
+          timeout: TIMEOUT_NPM,
         });
         await logApply(update_id, "npm_backend", "ok", "npm install backend concluido");
       } catch (npmErr) {
@@ -287,9 +302,9 @@ async function aplicarAtualizacao(req, res) {
     if (frontendPackageChanged) {
       await logApply(update_id, "npm_frontend", "info", "frontend/package.json mudou, rodando npm install");
       try {
-        execSync("npm install", {
+        await executar("npm", ["install"], {
           cwd: path.join(PROJECT_ROOT, "frontend"),
-          stdio: "pipe",
+          timeout: TIMEOUT_NPM,
         });
         await logApply(update_id, "npm_frontend", "ok", "npm install frontend concluido");
       } catch (npmErr) {
@@ -302,9 +317,9 @@ async function aplicarAtualizacao(req, res) {
     if (frontendChanged) {
       await logApply(update_id, "build", "info", "Rebuildando frontend (npm run build)");
       try {
-        execSync("npm run build", {
+        await executar("npm", ["run", "build"], {
           cwd: path.join(PROJECT_ROOT, "frontend"),
-          stdio: "pipe",
+          timeout: TIMEOUT_BUILD,
         });
         await logApply(update_id, "build", "ok", "Build concluido");
       } catch (buildErr) {
@@ -333,11 +348,9 @@ async function aplicarAtualizacao(req, res) {
 
     // Restart PM2 after response is sent
     setTimeout(() => {
-      try {
-        execSync("pm2 restart all", { stdio: "pipe" });
-      } catch (restartErr) {
+      executar("pm2", ["restart", "all"], { timeout: 60000 }).catch((restartErr) => {
         console.error("Erro ao reiniciar PM2:", restartErr);
-      }
+      });
     }, 1500);
   } catch (err) {
     console.error("Erro ao aplicar atualização:", err);
