@@ -1,6 +1,8 @@
 const axios = require("axios");
 const dns = require("dns").promises;
 const net = require("net");
+const http = require("http");
+const https = require("https");
 const db = require("../../db");
 const { mascararNome } = require("./mascararDados");
 const { sugerirMapeamento } = require("./importCadastros");
@@ -17,6 +19,8 @@ const ENDPOINT_PADRAO = "/api/ura/clientes/";
 const PAGINA = 100; // o SGP recusa limit > 100 (HTTP 400)
 const MAX_PAGINAS = 500; // 50 mil clientes (paginas de 100)
 const TIMEOUT_MS = 20000;
+const TIMEOUT_TOTAL_MS = 60000;            // limite total por requisicao (inclui o corpo da resposta)
+const MAX_RESPOSTA_BYTES = 20 * 1024 * 1024; // corpo maximo aceito por pagina
 
 async function carregarConfig(empresaId) {
   const [[row]] = await db.execute(
@@ -87,16 +91,33 @@ function urlPermitida(url) {
   return true;
 }
 
-/** Resolve o nome e recusa se QUALQUER endereco for interno (anti DNS que aponta para a rede local). */
+/**
+ * Resolve o nome UMA vez e recusa se QUALQUER endereco for interno (anti DNS que aponta para a rede local).
+ * Devolve {address, family} do 1o endereco validado (a conexao e' fixada nele: ver agentesFixos), ou null.
+ */
 async function verificarDns(url) {
   const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
-  if (net.isIP(host)) return !ipInterno(host);
+  if (net.isIP(host)) return ipInterno(host) ? null : { address: host, family: net.isIP(host) };
   try {
     const enderecos = await dns.lookup(host, { all: true });
-    return enderecos.length > 0 && enderecos.every((e) => !ipInterno(e.address));
+    if (!enderecos.length || !enderecos.every((e) => !ipInterno(e.address))) return null;
+    return { address: enderecos[0].address, family: enderecos[0].family };
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * Agentes http/https cujo lookup devolve SEMPRE o IP ja validado (fecha a janela de DNS rebinding:
+ * o nome nao e' resolvido de novo na hora de conectar). Host e SNI continuam sendo o nome original.
+ */
+function agentesFixos(destino) {
+  const lookup = (hostname, opcoes, cb) => {
+    if (typeof opcoes === "function") { cb = opcoes; opcoes = {}; }
+    if (opcoes && opcoes.all) return cb(null, [{ address: destino.address, family: destino.family }]);
+    return cb(null, destino.address, destino.family);
+  };
+  return { httpAgent: new http.Agent({ lookup }), httpsAgent: new https.Agent({ lookup }) };
 }
 
 /** Grava o resultado da ultima sincronizacao automatica (sem tocar no resto da config). */
@@ -147,18 +168,26 @@ class SgpError extends Error {}
 
 async function buscarPagina(cfg, offset, limite = PAGINA) {
   const caminho = cfg.endpoint && cfg.endpoint.startsWith("/") ? cfg.endpoint : `/${cfg.endpoint || ENDPOINT_PADRAO}`;
-  if (!module.exports.urlPermitida(cfg.url) || !(await module.exports.verificarDns(cfg.url))) {
-    throw new SgpError("URL do SGP aponta para um endereço não permitido");
-  }
+  if (!module.exports.urlPermitida(cfg.url)) throw new SgpError("URL do SGP aponta para um endereço não permitido");
+  const destino = await module.exports.verificarDns(cfg.url);
+  if (!destino) throw new SgpError("URL do SGP aponta para um endereço não permitido");
+  // destino === true so ocorre com o guard substituido nos testes (sem fixar o IP)
+  const agentes = destino && typeof destino === "object" ? { ...agentesFixos(destino), proxy: false } : {};
   let resp;
   try {
     resp = await axios.post(
       `${cfg.url}${caminho}`,
       { app: cfg.app, token: cfg.token, offset, limit: limite },
-      { timeout: TIMEOUT_MS, validateStatus: () => true, maxRedirects: 0 }
+      {
+        timeout: TIMEOUT_MS, validateStatus: () => true, maxRedirects: 0,
+        maxContentLength: MAX_RESPOSTA_BYTES, maxBodyLength: MAX_RESPOSTA_BYTES,
+        signal: AbortSignal.timeout(TIMEOUT_TOTAL_MS), ...agentes,
+      }
     );
   } catch (err) {
     const c = err && err.code;
+    if (c === "ERR_CANCELED" || (err && err.name === "CanceledError") || (err && err.name === "TimeoutError")) throw new SgpError("Tempo esgotado ao falar com o SGP");
+    if (/maxContentLength|maxBodyLength/i.test(String(err && err.message))) throw new SgpError("A resposta do SGP é grande demais");
     if (c === "ECONNABORTED" || c === "ETIMEDOUT") throw new SgpError("Tempo esgotado ao falar com o SGP");
     if (c === "ENOTFOUND" || c === "EAI_AGAIN") throw new SgpError("Endereço do SGP não encontrado (confira a URL)");
     if (c === "ECONNREFUSED" || c === "ECONNRESET") throw new SgpError("O SGP recusou a conexão (confira URL e porta)");
@@ -233,9 +262,10 @@ async function buscarTodos(cfg) {
   for (let p = 0; p < MAX_PAGINAS; p++) {
     const { lista } = await buscarPagina(cfg, p * PAGINA);
     todos.push(...lista.map((c) => achatar(c)));
-    if (lista.length < PAGINA) break;
+    if (lista.length < PAGINA) return todos;
   }
-  return todos;
+  // chegou ao teto de paginas com a ultima ainda cheia: truncar em silencio perderia clientes
+  throw new SgpError(`O SGP tem mais de ${MAX_PAGINAS * PAGINA} clientes; a importação automática atende até esse limite`);
 }
 
-module.exports = { SgpError, carregarConfig, salvarConfig, registrarSync, horasValidas, publica, testar, amostra, mascararValor, buscarTodos, achatar, extrairLista, normalizarUrl, urlPermitida, verificarDns, ipInterno, ENDPOINT_PADRAO };
+module.exports = { SgpError, carregarConfig, salvarConfig, registrarSync, horasValidas, publica, testar, amostra, mascararValor, buscarTodos, achatar, extrairLista, normalizarUrl, urlPermitida, verificarDns, agentesFixos, ipInterno, ENDPOINT_PADRAO, MAX_RESPOSTA_BYTES };

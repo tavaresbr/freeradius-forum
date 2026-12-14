@@ -14,7 +14,7 @@ test('atendimentoRoutes: rotas de configuracao/envio em massa passam por checkPe
   assert.match(src, /const cfg = checkPermissao\("configuracoes"\)/);
   const linhas = src.split('\n').filter((l) => /^router\.(get|put|post|delete)\(/.test(l));
   const comCfg = (l) => /^router\.\w+\("[^"]+", cfg,/.test(l);
-  const restritos = ['/automacao', '/chatbot', '/alerta-espera', '/ia-atendente', '/pos-compra', '/renovacao', '/aviso-expiracao', '/nao-perturbe', '/manutencoes', '/alertas-tecnicos', '/indicacoes', '/respostas-rapidas/padrao'];
+  const restritos = ['/automacao', '/chatbot', '/alerta-espera', '/ia-atendente', '/pos-compra', '/renovacao', '/aviso-expiracao', '/nao-perturbe', '/manutencoes', '/alertas-tecnicos', '/indicacoes', '/respostas-rapidas/padrao', '/grupos/:jid/membros/export'];
   for (const l of linhas) {
     const rota = /\("([^"]+)"/.exec(l)[1];
     const deveRestringir = restritos.some((r) => rota === r || rota.startsWith(r + '/'));

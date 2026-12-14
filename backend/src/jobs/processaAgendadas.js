@@ -5,6 +5,7 @@ const db = require("../../db");
 const { temRecurso } = require("../utils/assinatura");
 const { instanciaConectada } = require("../controllers/whatsappController");
 const svc = require("../services/whatsappAtendimento");
+const naoPerturbe = require("../utils/naoPerturbe");
 const crypto = require("crypto");
 
 const LOTE = 30;
@@ -47,6 +48,12 @@ async function processarUma(ag, cacheEmpresa) {
       [ag.conversa_id, ag.empresa_id]
     );
     return;
+  }
+
+  // Mensagem para quem esta na lista Nao perturbe / pediu SAIR depois de agendar: nao envia, cancela.
+  // (a resposta dentro de uma conversa aberta pelo atendente, na hora, continua livre: so o agendamento passa por aqui)
+  if (conversa.telefone && (await naoPerturbe.estaBloqueado(ag.empresa_id, conversa.telefone))) {
+    return fechar(ag.id, "cancelada", "Contato na lista Não perturbe");
   }
 
   // Conexao conferida pelo numero DA CONVERSA (0 = principal), com cache por empresa+numero

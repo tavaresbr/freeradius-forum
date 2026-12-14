@@ -222,8 +222,18 @@ async function processar(empresaId, conversaId, m, agora = new Date()) {
         return { tratada: true, motivo: "limite_conversa" };
       }
     }
-    const st = await obterStatus(empresaId).catch(() => ({}));
-    const limite = st.ia_respostas_mes == null ? null : Number(st.ia_respostas_mes);
+    let limite;
+    try {
+      const st = await obterStatus(empresaId);
+      if (!st || typeof st !== "object") throw new Error("status vazio");
+      limite = st.ia_respostas_mes == null ? null : Number(st.ia_respostas_mes); // null so com status obtido = ilimitado
+    }
+    catch (err) {
+      // sem o status do plano nao ha como saber a cota: NAO reserva (null seria "ilimitado") e entrega a um humano
+      console.warn(`[ia-atendente] status do plano indisponivel (empresa ${empresaId}):`, err.message);
+      await entregarAoHumano(empresaId, conv, cfg, "não foi possível conferir o limite da IA", agora);
+      return { tratada: true, motivo: "status_indisponivel" };
+    }
     reservou = await iaUso.reservar(empresaId, limite);
     if (!reservou) {
       await entregarAoHumano(empresaId, conv, cfg, "limite mensal de respostas da IA atingido", agora);

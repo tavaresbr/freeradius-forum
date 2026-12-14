@@ -105,6 +105,32 @@ test('resgate: voucher disponivel libera RADIUS com liberado_em no INSERT e todo
   assert.match(sqls, /INSERT INTO radusergroup/);
 });
 
+test('resgate: a resposta leva gateway_info e os campos de sessao ativa (sem sombrear as variaveis do try)', async () => {
+  const db = criarDb(async (sql) => {
+    if (/FROM mikrotiks WHERE id/.test(sql)) return [[{ id: 3, empresa_id: 7, ip: '10.0.0.1', end_hotspot: 'hs.local' }]];
+    if (/FROM vouchers v WHERE/.test(sql)) return [[{ id: 1, status: 'disponivel', expirado: 0, plano_id: 2 }]];
+    if (/FROM planos WHERE id/.test(sql)) return [[{ id: 2, duracao_minutos: 60, velocidade_down: 20, velocidade_up: 10 }]];
+    if (/UPDATE vouchers SET status = 'usado'/.test(sql)) return [{ affectedRows: 1 }];
+    return undefined;
+  });
+  const chamadas = [];
+  const c = carregar('src/controllers/voucherController.js', {
+    db,
+    extras: {
+      'src/gateways/gatewayLiberacao.js': { montarGatewayInfo: async (a) => { chamadas.push(a); return { tipo: 'omada', form: { url: 'http://10.0.0.2:8088/portal/radius/browserauth' } }; } },
+      'src/utils/sessaoAtiva.js': { tratarSessaoAtiva: async () => ({ requer_desconexao: true, sessao_ativa: { aparelho: '…EE:01' } }) },
+      'src/utils/leadUtils.js': { verificarSaldoRadius: async () => ({ existe: false, temSaldo: false }) },
+    },
+  });
+  const res = await resgatar(c, {});
+  assert.strictEqual(res.statusCode, 200);
+  assert.deepStrictEqual(res.body.gateway_info, { tipo: 'omada', form: { url: 'http://10.0.0.2:8088/portal/radius/browserauth' } });
+  assert.strictEqual(res.body.requer_desconexao, true);
+  assert.deepStrictEqual(res.body.sessao_ativa, { aparelho: '…EE:01' });
+  assert.strictEqual(chamadas[0].username, 'e7_voucher_abcd2345');
+  assert.strictEqual(chamadas[0].duracaoSegundos, 3600);
+});
+
 test('resgate: inexistente, cancelado, expirado e corrida perdida => mesma resposta 403', async () => {
   const msgs = new Set();
   for (const cfg of [

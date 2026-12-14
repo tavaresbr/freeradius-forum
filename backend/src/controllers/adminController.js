@@ -1,6 +1,6 @@
 const bcrypt = require("bcryptjs");
 const Admin = require("../models/Admin");
-const { checarLimiteSeguro } = require("../utils/assinatura");
+const { criarComLimite } = require("../utils/limitePlano");
 const db = require("../../db");
 const { ehDonoPlataforma } = require("../utils/donoPlataforma");
 const { senhaValida, MSG_SENHA_CURTA } = require("../utils/politicaSenha");
@@ -93,12 +93,17 @@ const criarAdmin = async (req, res) => {
   }
 
   try {
-    const lim = await checarLimiteSeguro(req.empresa_id, "admins");
-    if (!lim.ok) return res.status(403).json({ message: lim.mensagem });
-
     const hash = await bcrypt.hash(senha, 10);
-    const novoId = await Admin.create(email, hash, req.empresa_id, allowedRole, nome || null);
-    await atribuirPerfil(db, novoId, perfil);
+    // Checar o limite + inserir sob trava (e reconferir depois): pedidos simultaneos nao furam o plano.
+    const r = await criarComLimite(req.empresa_id, "admins", {
+      inserir: () => Admin.create(email, hash, req.empresa_id, allowedRole, nome || null),
+      desfazer: async (id) => {
+        await db.execute("DELETE FROM admin_empresas WHERE admin_id = ?", [id]);
+        await db.execute("DELETE FROM admins WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
+      },
+    });
+    if (!r.ok) return res.status(r.status).json({ message: r.mensagem });
+    await atribuirPerfil(db, r.resultado, perfil);
     res.status(201).json({ message: "Administrador criado com sucesso" });
   } catch (err) {
     console.error("Erro ao criar admin:", err);

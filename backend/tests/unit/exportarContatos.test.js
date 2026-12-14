@@ -47,7 +47,7 @@ test('vcard 3.0: campos, escape e CRLF', () => {
   assert.match(v.conteudo, /^BEGIN:VCARD\r\nVERSION:3\.0\r\n/);
   assert.match(v.conteudo, /TEL;TYPE=CELL:\+5511988887777/);
   assert.match(v.conteudo, /EMAIL;TYPE=INTERNET:ana@x\.com/);
-  assert.match(v.conteudo, /FN:Ana\; Lima\\, Souza/);
+  assert.match(v.conteudo, /FN:Ana\\; Lima\\, Souza/);
   assert.match(v.conteudo, /END:VCARD\r\n$/);
   assert.strictEqual(gerarContatos([], 'vcard').conteudo, '');
   assert.throws(() => gerarContatos(ROWS, 'xml'));

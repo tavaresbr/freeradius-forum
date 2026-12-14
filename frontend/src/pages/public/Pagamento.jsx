@@ -277,6 +277,7 @@ export default function Pagamento() {
   // Acesso gratis assim que o PIX e' gerado: o cliente sai para o app do banco e precisa de internet.
   // Uma tentativa automatica por carregamento; o botao "Copiar" continua como plano B.
   const autoTrialTentado = useRef(false);
+  const trialSemNecessidade = useRef(false); // servidor respondeu ja_tem_acesso
   useEffect(() => {
     if (status !== "gerado" || autoTrialTentado.current) return;
     if (!plano?.pix_trial_enabled || trialLiberado || trialLoading || !pagamentoId || !mpPagamentoId) return;
@@ -323,7 +324,7 @@ export default function Pagamento() {
     } catch (e) { /* clipboard pode falhar em HTTP, nao bloqueia */ }
 
     // 2. Se o trial esta ativo e ainda nao foi liberado, dispara agora
-    if (plano?.pix_trial_enabled && !trialLiberado && !trialLoading && pagamentoId) {
+    if (plano?.pix_trial_enabled && !trialLiberado && !trialLoading && pagamentoId && !trialSemNecessidade.current) {
       await liberarTrial();
     }
   };
@@ -344,6 +345,10 @@ export default function Pagamento() {
       if (res.status === 409 && data.ja_liberado) {
         // 1 vez por pagamento: ja liberado antes (ex.: voltou do login). Nada a fazer, sem erro.
         setTrialLiberado(true);
+      } else if (data.ja_tem_acesso) {
+        // O CPF ja tem tempo ativo: o servidor nao regravou nada. Silencio total (sem erro, sem laco:
+        // a tentativa automatica ja foi gasta e o botao Copiar nao repete o pedido); o PIX segue na tela.
+        trialSemNecessidade.current = true;
       } else if (!res.ok) {
         setTrialErro(data.message || "Nao foi possivel liberar acesso free");
       } else if (data.requer_desconexao) {

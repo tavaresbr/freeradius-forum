@@ -1,6 +1,7 @@
 const db = require("../../db");
-const { RouterOSAPI } = require("node-routeros");
+const { validarPlano } = require("../utils/planoValidacao");
 require("../utils/routerosPatch"); // !empty do RouterOS 7 (ver utils/routerosPatch.js)
+const { criarConexao, fecharConexao } = require("../utils/conexaoRouterOS");
 
 // mikrotik_id vem do corpo: precisa ser equipamento desta empresa (senao o plano liberaria acesso
 // no roteador de outra empresa). Sem equipamento (null) e permitido (planos gratis padrao).
@@ -19,6 +20,10 @@ const criarPlano = async (req, res) => {
       mikrotik_id, address_pool, shared_users, ativo
     } = req.body;
 
+    const v = validarPlano(req.body);
+    if (v.erro) return res.status(400).json({ message: v.erro });
+    const d = v.dados;
+
     if (!(await mikrotikDaEmpresa(mikrotik_id, req.empresa_id))) {
       return res.status(400).json({ message: "Equipamento inválido." });
     }
@@ -31,9 +36,9 @@ const criarPlano = async (req, res) => {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       req.empresa_id,
-      nome, descricao, valor, duracao_minutos,
-      velocidade_down, velocidade_up,
-      mikrotik_id, address_pool, shared_users, ativo
+      d.nome, descricao ?? null, d.valor, d.duracao_minutos,
+      d.velocidade_down, d.velocidade_up,
+      mikrotik_id ?? null, address_pool ?? null, d.shared_users, ativo ?? 1
     ]);
 
     res.status(201).json({ message: "Plano criado com sucesso" });
@@ -70,9 +75,14 @@ async function atualizarPlano(req, res) {
   } = req.body;
 
   try {
+    const v = validarPlano(req.body);
+    if (v.erro) return res.status(400).json({ message: v.erro });
+    const d = v.dados;
     if (!(await mikrotikDaEmpresa(mikrotik_id, req.empresa_id))) {
       return res.status(400).json({ message: "Equipamento inválido." });
     }
+    const [[existente]] = await db.execute("SELECT id FROM planos WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
+    if (!existente) return res.status(404).json({ message: "Plano não encontrado" });
     await db.execute(`
       UPDATE planos
       SET nome = ?, descricao = ?, valor = ?, duracao_minutos = ?,
@@ -80,9 +90,9 @@ async function atualizarPlano(req, res) {
           address_pool = ?, shared_users = ?, ativo = ?
       WHERE id = ? AND empresa_id = ?
     `, [
-      nome, descricao, valor, duracao_minutos,
-      velocidade_down, velocidade_up, mikrotik_id,
-      address_pool, shared_users, ativo ? 1 : 0, id, req.empresa_id
+      d.nome, descricao ?? null, d.valor, d.duracao_minutos,
+      d.velocidade_down, d.velocidade_up, mikrotik_id ?? null,
+      address_pool ?? null, d.shared_users, ativo ? 1 : 0, id, req.empresa_id
     ]);
 
     res.json({ message: "Plano atualizado com sucesso" });
@@ -95,6 +105,7 @@ async function atualizarPlano(req, res) {
 // Deletar plano
 async function deletarPlano(req, res) {
   const { id } = req.params;
+  let conn;
 
   try {
     const [[plano]] = await db.execute("SELECT * FROM planos WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
@@ -112,6 +123,7 @@ async function deletarPlano(req, res) {
 // Enviar plano para Mikrotik
 async function enviarParaMikrotik(req, res) {
   const { id } = req.params;
+  let conn;
 
   try {
     const [[plano]] = await db.execute("SELECT * FROM planos WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
@@ -119,8 +131,12 @@ async function enviarParaMikrotik(req, res) {
 
     const [[mikrotik]] = await db.execute("SELECT * FROM mikrotiks WHERE id = ? AND empresa_id = ?", [plano.mikrotik_id, req.empresa_id]);
     if (!mikrotik) return res.status(404).json({ message: "Mikrotik não encontrado" });
+    // So o MikroTik recebe perfil de hotspot por API (Omada/UniFi/Grandstream/Intelbras nao tem RouterOS).
+    if (mikrotik.tipo && mikrotik.tipo !== "mikrotik") {
+      return res.status(400).json({ message: "Esta ação está disponível apenas para equipamentos MikroTik." });
+    }
 
-    const conn = new RouterOSAPI({
+    conn = criarConexao({
       host: mikrotik.ip,
       user: mikrotik.usuario,
       password: mikrotik.senha,
@@ -144,12 +160,14 @@ async function enviarParaMikrotik(req, res) {
       `=mac-cookie-timeout=${plano.duracao_minutos}m`
     ]);
 
-    await conn.close();
+    await fecharConexao(conn);
 
     res.json({ message: "Plano enviado e criado no Mikrotik com sucesso" });
   } catch (err) {
     console.error("Erro ao enviar plano para Mikrotik:", err);
     res.status(500).json({ message: "Erro ao enviar plano para Mikrotik" });
+  } finally {
+    await fecharConexao(conn);
   }
 }
 

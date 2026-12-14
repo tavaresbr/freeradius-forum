@@ -4,7 +4,7 @@
  * oferecemos derrubar a anterior (Disconnect-Request, com fallback pela API do MikroTik),
  * sem apagar credenciais nem saldo.
  */
-const { RouterOSAPI } = require("node-routeros");
+const { criarConexao } = require("./conexaoRouterOS");
 require("./routerosPatch"); // !empty do RouterOS 7 (ver utils/routerosPatch.js)
 const db = require("../../db");
 const coa = require("./coa");
@@ -51,7 +51,7 @@ async function removerAtivaMikrotik({ sessao, username, empresaId }) {
       [sessao.nasipaddress, empresaId]
     );
     if (!mk || !mk.usuario) return { ok: false, reason: "no_mikrotik" };
-    conn = new RouterOSAPI({ host: mk.ip, user: mk.usuario, password: mk.senha, port: mk.porta || 8728, keepalive: false, timeout: 10000 });
+    conn = criarConexao({ host: mk.ip, user: mk.usuario, password: mk.senha, port: mk.porta || 8728, keepalive: false, timeout: 10000 });
     await conn.connect();
     const ativos = await conn.write("/ip/hotspot/active/print", [`?user=${username}`]);
     const lista = Array.isArray(ativos) ? ativos.filter((a) => a && a[".id"]) : [];

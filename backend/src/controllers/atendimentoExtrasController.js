@@ -8,6 +8,7 @@ const { normalizarTelefone } = require("../services/whatsappNotify");
 const wpp = require("./whatsappController");
 const { exprTelefoneFim10 } = require("../utils/telefoneBusca");
 const { temColuna } = require("../utils/schemaCache");
+const naoPerturbe = require("../utils/naoPerturbe");
 const { verificarSaldoRadius } = require("../utils/leadUtils");
 const { linkPlanosDoCliente } = require("../utils/linkPlanos");
 const modelos = require("../utils/modelosMensagem");
@@ -369,14 +370,10 @@ exports.novaConversa = async (req, res) => {
     const t = texto(req.body?.texto, svc.MAX_TEXTO);
     const fim = ultimos10(telefone);
 
-    // quem pediu para sair das mensagens nao recebe contato iniciado pela empresa
-    const expr = await exprTelefoneFim10();
-    const [opt] = await db.query(
-      `SELECT id FROM leads WHERE empresa_id = ? AND whatsapp_optout = 1 AND telefone IS NOT NULL
-         AND ${expr} = ? LIMIT 1`,
-      [req.empresa_id, fim]
-    ).catch(() => [[]]);
-    if (opt.length) return res.status(409).json({ error: "Este contato pediu para não receber mensagens (SAIR)." });
+    // quem pediu para sair (lead com SAIR/opt-out OU lista Nao perturbe) nao recebe contato iniciado pela empresa
+    if (await naoPerturbe.estaBloqueado(req.empresa_id, telefone)) {
+      return res.status(409).json({ error: "Este contato pediu para não receber mensagens (SAIR / Não perturbe)." });
+    }
 
     // Numero de WhatsApp pelo qual a conversa sai (0/ausente = principal). Numero adicional so existe com a migration 075.
     const numeroId = parseInt(req.body?.numero_id, 10) > 0 ? parseInt(req.body.numero_id, 10) : 0;
@@ -423,7 +420,7 @@ const MSG_SEM_MIGRATION = "Atribuição de atendente ainda não disponível nest
 exports.listarAtendentes = async (req, res) => {
   try {
     const [rows] = await db.query(
-      `SELECT a.id, a.nome, a.email FROM admins a JOIN admin_empresas ae ON ae.admin_id = a.id
+      `SELECT a.id, COALESCE(NULLIF(TRIM(a.nome), ''), CONCAT('Usuário ', a.id)) AS nome FROM admins a JOIN admin_empresas ae ON ae.admin_id = a.id
         WHERE ae.empresa_id = ? ORDER BY a.nome`,
       [req.empresa_id]
     );

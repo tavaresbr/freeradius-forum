@@ -14,12 +14,14 @@ const PLANO = { id: 9, empresa_id: 5, nome: 'Plano 1h', valor: 500, duracao_minu
 
 const silencia = () => { const l = console.log, w = console.warn, e = console.error; console.log = console.warn = console.error = () => {}; return () => { console.log = l; console.warn = w; console.error = e; }; };
 
-function montar({ saldo, leadsDoCpf = [{ mac: MAC_DONO }], leadPorId = { id: 77, nome: 'Titular', email: 't@x.com', cpf: CPF_LIMPO, telefone: '55999991111' } } = {}) {
+function montar({ saldo, confirmado = false, usou = false, leadsDoCpf = [{ mac: MAC_DONO }], leadPorId = { id: 77, nome: 'Titular', email: 't@x.com', cpf: CPF_LIMPO, telefone: '55999991111' } } = {}) {
   const db = criarDb(async (sql) => {
     if (/FROM planos WHERE id/.test(sql)) return [[PLANO]];
     if (/FROM empresa_configs/.test(sql)) return [[{ config_json: { access_token: 'APP_USR-x', public_key: 'APP_USR-p' } }]];
     if (/FROM leads WHERE id = \? AND empresa_id/.test(sql)) return [leadPorId ? [leadPorId] : []];
     if (/SELECT mac FROM leads WHERE REPLACE/.test(sql)) return [leadsDoCpf];
+    if (/FROM pagamentos\s+WHERE status IN/.test(sql)) return [confirmado ? [{ 1: 1 }] : []]; // cpfConfirmado
+    if (/FROM radacct\s+WHERE username = \? AND LOWER/.test(sql)) return [usou ? [{ 1: 1 }] : []]; // dispositivoJaUsouAcesso
     if (/SELECT attribute, value FROM radcheck/.test(sql)) {
       return [saldo ? [{ attribute: 'Cleartext-Password', value: 'senhaDoTitular' }, { attribute: 'Max-All-Session', value: '3600' }] : []];
     }
@@ -50,8 +52,24 @@ for (const [nome, chamar] of [['PIX', (m, r, s) => m.gerarPagamento(r, s)], ['ca
     assert.ok(!inseriu(db), 'nao cria pagamento');
   });
 
-  test(`${nome}: mesmo aparelho do cadastro (MAC do lead) => segue para o pagamento`, async () => {
+  test(`${nome}: MAC do lead sem CPF confirmado e sem uso do acesso (cadastro provisorio) => 409`, async () => {
     const { db, mod } = montar({ saldo: true });
+    const res = criarRes(); const un = silencia();
+    try { await chamar(mod, mkReq({ mac: MAC_DONO.toUpperCase() }), res); } finally { un(); }
+    assert.strictEqual(res.statusCode, 409);
+    assert.ok(!inseriu(db));
+  });
+
+  test(`${nome}: aparelho que ja usou o acesso (sessao no radacct) => segue, mesmo com CPF nao confirmado`, async () => {
+    const { db, mod } = montar({ saldo: true, usou: true, leadsDoCpf: [] });
+    const res = criarRes(); const un = silencia();
+    try { await chamar(mod, mkReq({ mac: MAC_DONO.toUpperCase() }), res); } finally { un(); }
+    assert.notStrictEqual(res.statusCode, 409);
+    assert.ok(inseriu(db));
+  });
+
+  test(`${nome}: mesmo aparelho do cadastro (MAC do lead) com CPF confirmado => segue para o pagamento`, async () => {
+    const { db, mod } = montar({ saldo: true, confirmado: true });
     const res = criarRes(); const un = silencia();
     try { await chamar(mod, mkReq({ mac: MAC_DONO.toUpperCase() }), res); } finally { un(); }
     assert.notStrictEqual(res.statusCode, 409);

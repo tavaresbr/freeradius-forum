@@ -207,7 +207,7 @@ exports.leadLogin = async (req, res) => {
         titularVerificado = usernameDoLead;
         // Cadastro legado sem data: registra so o novo aceite (nao troca contato/MAC de quem nao se provou)
         await atualizarLeadExistente(existing.id, empresaId, (dataOk || reivindicado)
-          ? { nome, email, telefone, mac, ip, aceite: 1, termo: termoLgpd, ap_mac: apInfo.apMac, ssid: apInfo.ssid }
+          ? { nome, email, telefone, mac, ip, aceite: 1, termo: termoLgpd, ap_mac: apInfo.apMac, ssid: apInfo.ssid, substituirContato: reivindicado }
           : { aceite: 1, termo: termoLgpd });
 
         const saldo = usernameDoLead ? await verificarSaldoRadius(username) : { temSaldo: false };
@@ -764,7 +764,7 @@ exports.cadastroCliente = async (req, res) => {
         // de quem paga, nao para o de quem digitou o CPF antes (grilagem). Nada de credenciais
         // existentes nem dados do cadastro anterior na resposta.
         try {
-          await atualizarLeadExistente(existing.id, empresaId, { nome, email, telefone, mac, ip });
+          await atualizarLeadExistente(existing.id, empresaId, { nome, email, telefone, mac, ip, substituirContato: true });
         } catch (updErr) {
           console.warn("Aviso: falha ao atualizar lead reivindicado:", updErr.message);
         }
@@ -840,6 +840,10 @@ exports.cadastroCliente = async (req, res) => {
       [empresaId, nome, email, telefone, cpfLimpo, mac || null, ip || null, apInfo.apMac, apInfo.ssid]
     );
     await gravarEquipamentoLead(empresaId, { cpf: cpfLimpo }, mikrotik_id);
+    // Mesmo caminho dos outros portais: a data entra logo apos o INSERT (lead recem-criado, so preenche
+    // se estiver NULL; melhor esforco: sem a migration 026 ou com data invalida nao derruba o cadastro).
+    // Sem ela o titular nao consegue reconectar/consultar pelo CPF + data depois.
+    await gravarDataNascimento(cpfLimpo, empresaId, data_nascimento);
 
     res.json({ id: result.insertId, nome, email, existente: false });
   } catch (err) {

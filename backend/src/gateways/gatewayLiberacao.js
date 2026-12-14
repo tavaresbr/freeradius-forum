@@ -35,7 +35,7 @@
  */
 const db = require("../../db");
 const { getDriver } = require("./index");
-const { urlHttpSegura, hostPermitidoGateway } = require("../utils/entradaSegura");
+const { urlHttpSegura, hostPermitidoGateway, hostDe } = require("../utils/entradaSegura");
 const { montarLoginIntelbras, contextoIncompleto } = require("./intelbrasLogin");
 
 const CONTEXTO_TTL_HORAS = 48;
@@ -52,6 +52,48 @@ function normalizeMac(mac) {
   const hex = String(mac).replace(/[^0-9a-fA-F]/g, "").toLowerCase();
   if (hex.length !== 12) return String(mac).trim().toLowerCase();
   return hex.match(/.{2}/g).join(":");
+}
+
+// Contexto gravado ha menos disso nao e' sobrescrito por outro com host de login diferente.
+const CONTEXTO_TRAVA_MINUTOS = 30;
+
+/**
+ * Host para onde o "login final" leva usuario e senha: `target` do Omada ou o host do `login_url` do
+ * Grandstream (vindos da query PUBLICA do redirect). "" quando o contexto nao carrega destino.
+ */
+function hostDeLoginDoContexto(ctx) {
+  const raw = ctx?.raw || {};
+  return hostDe(raw.target || raw.Target || raw.login_url || raw.loginUrl || "");
+}
+
+/**
+ * O /hotspot/redirect e' publico e hostPermitidoGateway aceita qualquer IP privado: alguem na mesma rede
+ * poderia gravar o PROPRIO `target` para o MAC da vitima (o MAC e' visivel no ar) e receber o usuario e a
+ * senha no login final. Trava: contexto recente (30 min) com host de login diferente NAO e' sobrescrito
+ * (vale o primeiro) — salvo se o novo host e' o do proprio equipamento cadastrado (ip, vpn_ip ou
+ * controller_url), que sempre e' aceito. Mesmo host (ou sem host) atualiza normalmente. Erro = nao trava.
+ * @returns {Promise<boolean>} true = manter o contexto atual (nao gravar)
+ */
+async function contextoRecenteTravado(portalCtx, mikrotikId, macKey) {
+  try {
+    const hostNovo = hostDeLoginDoContexto(portalCtx);
+    if (!hostNovo) return false;
+    const [[atual]] = await db.query(
+      `SELECT contexto FROM portal_contexts WHERE mikrotik_id = ? AND mac = ?
+          AND atualizado_em >= DATE_SUB(NOW(), INTERVAL ${CONTEXTO_TRAVA_MINUTOS} MINUTE) LIMIT 1`,
+      [mikrotikId, macKey]
+    );
+    if (!atual?.contexto) return false;
+    const ctxAtual = typeof atual.contexto === "string" ? JSON.parse(atual.contexto) : atual.contexto;
+    const hostAtual = hostDeLoginDoContexto(ctxAtual);
+    if (!hostAtual || hostAtual === hostNovo) return false;
+    const [[gw]] = await db.query("SELECT ip, vpn_ip, controller_url FROM mikrotiks WHERE id = ?", [mikrotikId]);
+    const doEquipamento = gw && [gw.ip, gw.vpn_ip, gw.controller_url].some((c) => c && hostDe(c) === hostNovo);
+    return !doEquipamento;
+  } catch (err) {
+    console.warn("[gatewayLiberacao] checagem do contexto recente falhou:", err.message);
+    return false;
+  }
 }
 
 /**
@@ -74,6 +116,11 @@ async function salvarContextoPortal(portalCtx, { mikrotikId, empresaId }) {
         return;
       }
       console.log(`[portal_ctx] intelbras completo salvo mikrotik=${mikrotikId} mac=${macKey}`);
+    }
+
+    if (await contextoRecenteTravado(portalCtx, mikrotikId, macKey)) {
+      console.warn(`[portal_ctx] destino de login diferente ignorado (contexto recente) mikrotik=${mikrotikId}`);
+      return;
     }
 
     await db.query(
@@ -343,6 +390,7 @@ async function montarGatewayInfo({ mikrotik_id, empresa_id, mac, username, durac
 module.exports = {
   normalizeMac,
   salvarContextoPortal,
+  contextoRecenteTravado,
   carregarContextoPortal,
   montarGatewayInfo,
   montarBrowserauthOmada,

@@ -3,6 +3,7 @@
 // Atras do nginx: server.js define app.set('trust proxy', 1) pra keying por IP real.
 const crypto = require('crypto');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { normalizarMac } = require('../utils/entradaSegura');
 
 const jsonHandler = (mensagem) => (req, res /*, next, options */) => {
   res.status(429).json({ error: mensagem });
@@ -182,21 +183,36 @@ const novaConversaLimiter = rateLimit({
   handler: jsonHandler('Muitas conversas novas em pouco tempo. Aguarde antes de iniciar outras.'),
 });
 
-const publicApiLimiter = rateLimit({
+// Todos os clientes de um local saem pelo MESMO IP publico: um teto so por IP derrubava o hotspot inteiro.
+// Cada limite abaixo tem DUAS travas: (1) IP+MAC (aparelho) com o limite "normal" e (2) um teto por IP bem
+// mais alto (10x), que so segura abuso grosseiro. Sem MAC valido no corpo/query so vale o teto por IP.
+// O MAC vem do cliente (spoofavel): girar MAC contorna so a trava (1), nunca o teto (2).
+const macDaRequisicao = (req) => normalizarMac((req.body && req.body.mac) || (req.query && req.query.mac) || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+const encadear = (a, b) => (req, res, next) => a(req, res, (err) => (err ? next(err) : b(req, res, next)));
+function limitePorIpEDispositivo({ windowMs, limitDispositivo, fatorTetoIp = 10, handler }) {
+  const base = { windowMs, standardHeaders: true, legacyHeaders: false, handler };
+  const tetoIp = rateLimit({ ...base, limit: limitDispositivo * fatorTetoIp, keyGenerator: (req) => `ip:${ipKeyGenerator(req.ip)}` });
+  const porDispositivo = rateLimit({
+    ...base,
+    limit: limitDispositivo,
+    skip: (req) => !macDaRequisicao(req),
+    keyGenerator: (req) => `${ipKeyGenerator(req.ip)}|${macDaRequisicao(req)}`,
+  });
+  return encadear(tetoIp, porDispositivo);
+}
+
+const publicApiLimiter = limitePorIpEDispositivo({
   windowMs: 60 * 1000, // 1 min
-  limit: 120,
-  standardHeaders: true,
-  legacyHeaders: false,
+  limitDispositivo: 120,
   handler: jsonHandler('Muitas requisicoes. Aguarde alguns instantes.'),
 });
 
 // Cadastro/login do captive portal (LGPD, lead, cliente): muitos aparelhos dividem o IP do
-// estabelecimento, entao o teto e folgado; as travas por CPF/dispositivo ficam nos controllers.
-const cadastroPortalLimiter = rateLimit({
+// estabelecimento (teto por IP 10x maior; o limite normal vale por IP+MAC); as travas por
+// CPF/dispositivo ficam nos controllers.
+const cadastroPortalLimiter = limitePorIpEDispositivo({
   windowMs: 60 * 1000,
-  limit: 90,
-  standardHeaders: true,
-  legacyHeaders: false,
+  limitDispositivo: 90,
   handler: jsonHandler('Muitas requisicoes. Aguarde alguns instantes.'),
 });
 
@@ -232,7 +248,8 @@ const updateCheckLimiter = rateLimit({
 // Tres travas empilhadas (cada busca bem-sucedida usa 2 chamadas: buscar + confirmar):
 //  - por dispositivo (IP + MAC do corpo): 10 chamadas/hora;
 //  - por CPF consultado: 10 chamadas/hora, para barrar tentativa de adivinhar a data de nascimento;
-//  - por IP: 120 chamadas/hora, teto de seguranca (hotspots dividem o IP publico, por isso folgado).
+//  - por IP: 1500 buscas que NAO acharam por hora, teto de seguranca (hotspots dividem o IP publico, por
+//    isso bem folgado e sem contar quem acerta).
 // Memoria do processo: zera se o PM2 reiniciar.
 const macDoCorpo = (req) => String((req.body && req.body.mac) || '').toLowerCase().replace(/[^0-9a-f]/g, '').slice(0, 12);
 const cpfDoCorpo = (req) => String((req.body && req.body.cpf) || '').replace(/\D/g, '').slice(0, 11);
@@ -270,9 +287,11 @@ const cpfLookupPorCpf = rateLimit({
 
 const cpfLookupPorIp = rateLimit({
   windowMs: 60 * 60 * 1000,
-  limit: 120,
+  limit: 1500,
   standardHeaders: true,
   legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: buscaAchou,
   handler: jsonHandler(msgCpf),
 });
 

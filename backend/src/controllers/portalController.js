@@ -1,5 +1,5 @@
 const { validarConfigVisual, corValida, estiloSeguro } = require('../utils/portalConfigVisual');
-const { checarLimiteSeguro } = require('../utils/assinatura');
+const { criarComLimite } = require('../utils/limitePlano');
 const { urlHttpSegura, urlPortalSegura } = require('../utils/entradaSegura');
 const db = require("../../db");
 const { motivoCampanhaInutilizavel } = require("../utils/campanhaAtiva");
@@ -36,9 +36,6 @@ exports.criarPortal = async (req, res) => {
   }
 
   try {
-    const lim = await checarLimiteSeguro(req.empresa_id, "portais");
-    if (!lim.ok) return res.status(403).json({ message: lim.mensagem, code: "LIMITE_PLANO" });
-
     const [existing] = await db.query("SELECT id FROM portais WHERE slug = ? AND empresa_id = ?", [slug, req.empresa_id]);
     if (existing.length > 0) return res.status(400).json({ message: "Já existe um portal com esse slug" });
 
@@ -49,7 +46,9 @@ exports.criarPortal = async (req, res) => {
       if (tmpl) finalHtml = tmpl.html_template;
     }
 
-    await db.execute(
+    // Limite do plano: checar + inserir sob trava, com reconferencia (pedidos simultaneos nao furam o plano).
+    const r = await criarComLimite(req.empresa_id, "portais", {
+      inserir: async () => { const [ins] = await db.execute(
       `INSERT INTO portais (empresa_id, nome, slug, tipo, url_redirect, html_content, descricao,
         template_id, custom_css, logo_url, cor_primaria, cor_fundo, campos_cadastro, mostrar_planos, mostrar_lgpd,
         whatsapp_template)
@@ -70,6 +69,10 @@ exports.criarPortal = async (req, res) => {
         DEFAULT_WHATSAPP_TEMPLATE
       ]
     );
+        return ins.insertId; },
+      desfazer: async (id) => { await db.execute("DELETE FROM portais WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]); },
+    });
+    if (!r.ok) return res.status(r.status).json({ message: r.mensagem, ...(r.status === 403 ? { code: "LIMITE_PLANO" } : {}) });
     res.status(201).json({ message: "Portal criado com sucesso" });
   } catch (err) {
     console.error("Erro ao criar portal:", err);

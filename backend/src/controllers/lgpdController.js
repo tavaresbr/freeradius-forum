@@ -1,4 +1,5 @@
 const db = require("../../db");
+const { linhaCsv } = require("../utils/csvSeguro");
 const { resolverUsername } = require("../utils/usernameRadius");
 const { gerarSenhaRadius } = require("../utils/radiusPassword");
 const { equipamentoDoCliente, verificarLeadExistente, buscarCadastroPorCpf, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, podeReceberCredenciais, bloqueiaReliberacao, MSG_ACESSO_ATIVO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, resolverCamposPortal } = require("../utils/leadUtils");
@@ -105,7 +106,7 @@ exports.lgpdLogin = async (req, res) => {
         titularVerificado = verificado;
         // Cadastro legado sem data: registra so o novo aceite (nao troca contato/MAC de quem nao se provou)
         await atualizarLeadExistente(existing.id, empresaId, (dataOk || reivindicado)
-          ? { nome, email, telefone, mac, ip, aceite: aceiteInt, termo: termoLgpd, ap_mac: apInfo.apMac, ssid: apInfo.ssid }
+          ? { nome, email, telefone, mac, ip, aceite: aceiteInt, termo: termoLgpd, ap_mac: apInfo.apMac, ssid: apInfo.ssid, substituirContato: reivindicado }
           : { aceite: aceiteInt, termo: termoLgpd });
 
         const saldo = verificado ? await verificarSaldoRadius(username) : { temSaldo: false };
@@ -412,7 +413,7 @@ exports.exportarLgpdCSV = async (req, res) => {
     const fmtData = (d) => (d ? new Date(d).toISOString().replace("T", " ").slice(0, 19) : "");
     const header = "Nome,Email,Telefone,CPF,MAC,IP,Equipamento,AP MAC,AP Nome,SSID,Origem,Aceite,Aceite Em,Cadastro Em,Termo Aceito";
     const csvRows = rows.map((r) =>
-      [
+      linhaCsv([
         r.nome || "",
         r.email || "",
         r.telefone || "",
@@ -428,9 +429,7 @@ exports.exportarLgpdCSV = async (req, res) => {
         fmtData(r.lgpd_aceite_em),
         fmtData(r.criado_em),
         r.lgpd_termo || "",
-      ]
-        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
-        .join(",")
+      ])
     );
 
     const csv = [header, ...csvRows].join("\n");
@@ -494,7 +493,7 @@ exports.lgpdCadastro = async (req, res) => {
           return res.status(403).json({ message: "Data de nascimento não confere com o cadastro deste CPF.", requer_data_nascimento: true });
         }
         await atualizarLeadExistente(existing.id, empresaId, (conf === "ok" || conf === "reivindicado")
-          ? { nome, email, telefone, mac, ip, aceite: aceiteInt, termo: termoLgpd, ap_mac: apInfo.apMac, ssid: apInfo.ssid }
+          ? { nome, email, telefone, mac, ip, aceite: aceiteInt, termo: termoLgpd, ap_mac: apInfo.apMac, ssid: apInfo.ssid, substituirContato: conf === "reivindicado" }
           : { aceite: aceiteInt, termo: termoLgpd });
       }
     }

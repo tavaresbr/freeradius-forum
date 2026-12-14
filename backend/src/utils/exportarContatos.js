@@ -16,8 +16,8 @@ const cel = (v) => {
 };
 // Telefone ja e' normalizado por nos (+55...): nao pode virar "'+55" por causa da regra anti-formula
 const tel = (v) => `"${String(v).replace(/"/g, '""')}"`;
-// vCard 3.0: escapa \ ; , e quebra de linha
-const vc = (v) => String(v == null ? "" : v).replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/;/g, "\;").replace(/,/g, "\\,");
+// vCard 3.0: escapa \ ; , e remove quebras de linha (CR/LF) de qualquer campo: nao deixa o dado injetar propriedades no cartao
+const vc = (v) => String(v == null ? "" : v).replace(/[\r\n]+/g, " ").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,");
 
 function separarNome(nome) {
   const partes = String(nome || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);

@@ -1,10 +1,19 @@
 // Uso mensal da IA por empresa (tabela ia_uso, migration 077). `reservar` e' atomico: duas mensagens ao mesmo
 // tempo nunca passam do limite do plano. Sem a tabela, nao reserva (a IA nao responde): fail-closed, ela gera custo.
 const db = require("../../db");
-const { obterStatus } = require("../utils/assinatura");
 
 const mesAtual = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 const tabelaAusente = (e) => e && (e.code === "ER_NO_SUCH_TABLE" || e.errno === 1146);
+
+/**
+ * Limite mensal de respostas do plano: numero, ou null = ilimitado (so vale quando o status foi obtido).
+ * Se nao for possivel obter o status LANCA: quem chama NAO pode reservar (fail-closed, a IA gera custo).
+ */
+async function limiteMensal(empresaId) {
+  const st = await require("../utils/assinatura").obterStatus(empresaId);
+  if (!st || typeof st !== "object") throw new Error("status da assinatura indisponivel");
+  return st.ia_respostas_mes == null ? null : Number(st.ia_respostas_mes);
+}
 
 /** { usadas, limite (null = ilimitado), restantes (null = ilimitado) } do mes. */
 async function situacao(empresaId, mes = mesAtual()) {
@@ -13,8 +22,9 @@ async function situacao(empresaId, mes = mesAtual()) {
     const [[r]] = await db.query("SELECT respostas FROM ia_uso WHERE empresa_id = ? AND mes = ?", [empresaId, mes]);
     usadas = Number(r?.respostas) || 0;
   } catch (e) { if (!tabelaAusente(e)) throw e; }
-  const st = await obterStatus(empresaId).catch(() => ({}));
-  const limite = st.ia_respostas_mes == null ? null : Number(st.ia_respostas_mes);
+  let limite;
+  try { limite = await limiteMensal(empresaId); }
+  catch { return { mes, usadas, limite: null, restantes: 0, indisponivel: true }; } // sem status: nunca "ilimitado"
   return { mes, usadas, limite, restantes: limite == null ? null : Math.max(0, limite - usadas) };
 }
 
@@ -54,4 +64,4 @@ async function registrarTokens(empresaId, entrada, saida, mes = mesAtual()) {
   } catch { /* contagem de tokens e' informativa */ }
 }
 
-module.exports = { mesAtual, situacao, reservar, devolver, registrarTokens };
+module.exports = { mesAtual, limiteMensal, situacao, reservar, devolver, registrarTokens };

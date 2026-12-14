@@ -3,6 +3,9 @@
 # Parar na primeira falha critica
 set -euo pipefail
 
+# Versao major do Node.js instalada pelo NodeSource (22 = LTS em suporte)
+NODE_MAJOR=22
+
 # Evitar dialogos interativos do apt (kernel upgrade, etc)
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
@@ -201,12 +204,12 @@ if [ "$INSTALL_MODE" = "1" ]; then
 fi
 
 # ============================================================
-# 5. INSTALAR NODE.JS 20
+# 5. INSTALAR NODE.JS 22 LTS
 # ============================================================
 echo ""
 echo "==> [2/16] Instalando Node.js..."
 if ! command -v node &>/dev/null; then
-  curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+  curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash -
   apt install -y nodejs
 fi
 if ! command -v node &>/dev/null; then

@@ -3,6 +3,7 @@
 // (codigo inexistente, vencido, esgotado e de outro plano respondem igual: sem enumerar cupons).
 const db = require("../../db");
 const { temColuna } = require("./schemaCache");
+const { validarCPF } = require("./cpf");
 
 const VALOR_MINIMO = 100; // R$ 1,00: o plano nunca fica de graca nem abaixo disso por cupom
 const MSG_INVALIDO = "Cupom inválido ou indisponível.";
@@ -53,7 +54,8 @@ function calcularDesconto(valorCentavos, cupom) {
  * Resolve o cupom de um plano. Devolve { ok:false } (sem motivo) ou
  * { ok:true, cupom, valor_original, desconto, valor_final }.
  * Regras: da mesma empresa do plano, ativo, no prazo, com usos sobrando, do plano (ou de todos) e,
- * com CPF, nunca reusado pelo mesmo CPF (uma compra aprovada com o cupom ja o consumiu).
+ * CPF valido obrigatorio e nunca reusado pelo mesmo CPF nem pelo mesmo MAC (uma compra aprovada com o
+ * cupom ja o consumiu).
  */
 async function resolverCupom({ empresaId, plano, codigo, cpf, mac, clienteId }) {
   const nada = { ok: false };
@@ -69,15 +71,22 @@ async function resolverCupom({ empresaId, plano, codigo, cpf, mac, clienteId }) 
     if (!cupom) return require("../services/indicacoes").resolverIndicacao({ empresaId, plano, codigo: cod, cpf, mac, clienteId }); // codigo de indicacao (cliente indica cliente)
     if (cupom.plano_id && Number(cupom.plano_id) !== Number(plano.id)) return nada;
     if (cupom.max_usos != null && Number(cupom.usos) >= Number(cupom.max_usos)) return nada;
-    const cpfLimpo = String(cpf || "").replace(/\D/g, "");
-    if (cpfLimpo.length === 11) {
-      const [[jaUsou]] = await db.query(
-        `SELECT id FROM pagamentos WHERE empresa_id = ? AND cupom_id = ? AND status IN ('approved','expirado')
-            AND REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ? LIMIT 1`,
-        [empresaId, cupom.id, cpfLimpo]
-      );
-      if (jaUsou) return nada;
+    // "1 uso por CPF" so existe com CPF: sem ele o mesmo cliente reusaria o cupom indefinidamente.
+    // O front do portal manda o cliente_id (o CPF vem do cadastro dele, sempre dentro da empresa).
+    let cpfLimpo = String(cpf || "").replace(/\D/g, "");
+    if (cpfLimpo.length !== 11 && Number.isInteger(Number(clienteId)) && Number(clienteId) > 0) {
+      const [[lead]] = await db.query("SELECT cpf FROM leads WHERE id = ? AND empresa_id = ?", [Number(clienteId), empresaId]);
+      cpfLimpo = String(lead?.cpf || "").replace(/\D/g, "");
     }
+    if (cpfLimpo.length !== 11 || !validarCPF(cpfLimpo)) return nada;
+    // Reuso por CPF OU pelo aparelho (MAC), quando informado: trocar o CPF digitado nao renova o cupom.
+    const macLimpo = String(mac || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+    const [[jaUsou]] = await db.query(
+      `SELECT id FROM pagamentos WHERE empresa_id = ? AND cupom_id = ? AND status IN ('approved','expirado')
+          AND (REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ?${macLimpo.length === 12 ? " OR LOWER(REPLACE(REPLACE(mac,':',''),'-','')) = ?" : ""}) LIMIT 1`,
+      macLimpo.length === 12 ? [empresaId, cupom.id, cpfLimpo, macLimpo] : [empresaId, cupom.id, cpfLimpo]
+    );
+    if (jaUsou) return nada;
     const { desconto, valor_final } = calcularDesconto(plano.valor, cupom);
     if (desconto <= 0) return nada;
     return { ok: true, cupom, valor_original: Number(plano.valor), desconto, valor_final };

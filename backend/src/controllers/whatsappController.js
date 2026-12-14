@@ -29,6 +29,20 @@ function formatarNumeroComNonoDigito(numero) {
 // o frontend exiba a tela de "criar instancia".
 // O DEFAULT_INSTANCE global so e usado quando NAO ha empresa_id no contexto
 // (ex: chamadas internas/scripts sem tenant).
+const semBarraFinal = (u) => String(u || "").trim().replace(/\/+$/, "").toLowerCase();
+
+/**
+ * "Servidor proprio" so quando a config da empresa tem URL E chave proprias (par definido pela plataforma):
+ * URL diferente da global e chave diferente da global atual. Copia antiga da chave global (rotacionada
+ * depois) vem sempre com a URL global ou sem URL: nao conta, a empresa usa a chave global ATUAL.
+ */
+function ehServidorProprio(cfg) {
+  if (!cfg || !cfg.api_key || !cfg.api_url) return false;
+  if (cfg.api_key === DEFAULT_API_KEY) return false;
+  if (semBarraFinal(cfg.api_url) === semBarraFinal(DEFAULT_API_URL)) return false;
+  return true;
+}
+
 async function getEvolutionConfig(empresaId, numeroId = 0) {
   // Numero adicional (migration 075): mesma Evolution/chave da empresa, instancia propria. Numero que nao e'
   // da empresa ou foi removido NUNCA cai no principal (a mensagem sairia do WhatsApp errado).
@@ -47,7 +61,7 @@ async function getEvolutionConfig(empresaId, numeroId = 0) {
       const cfg = typeof config.config_json === 'string' ? JSON.parse(config.config_json) : config.config_json;
       // URL propria so vale junto com chave propria (par definido pela plataforma). Sem isso a chave
       // global iria para um host escolhido pela empresa (vazamento da chave + SSRF).
-      const servidorProprio = !!cfg.api_key && cfg.api_key !== DEFAULT_API_KEY && !!cfg.api_url;
+      const servidorProprio = ehServidorProprio(cfg);
       return {
         apiUrl: servidorProprio ? cfg.api_url : DEFAULT_API_URL,
         apiKey: servidorProprio ? cfg.api_key : DEFAULT_API_KEY,
@@ -208,7 +222,8 @@ async function createInstance(req, res) {
     if (!existing) {
       await db.query(
         "INSERT INTO empresa_configs (empresa_id, config_type, config_json) VALUES (?, 'whatsapp', ?)",
-        [req.empresa_id, JSON.stringify({ api_url: evo.apiUrl, api_key: evo.apiKey, instance_name: evo.instanceName })]
+        // nunca grava a chave (nem a URL) global: sem servidor proprio a empresa le sempre o .env atual
+        [req.empresa_id, JSON.stringify({ instance_name: evo.instanceName })]
       );
     }
 
@@ -244,9 +259,11 @@ async function deleteInstance(req, res) {
       `${evo.apiUrl}/instance/delete/${evo.instanceName}`,
       { headers: evoHeaders(evo.apiKey) }
     );
-    // Remover config do banco
+    // So os dados da CONEXAO saem; a mesma linha guarda webhook_token e todas as automacoes da empresa
     await db.query(
-      "DELETE FROM empresa_configs WHERE empresa_id = ? AND config_type = 'whatsapp'",
+      `UPDATE empresa_configs
+          SET config_json = JSON_REMOVE(config_json, '$.api_url', '$.api_key', '$.instance_name')
+        WHERE empresa_id = ? AND config_type = 'whatsapp' AND JSON_VALID(config_json)`,
       [req.empresa_id]
     );
     res.json({ success: true, message: "Instancia removida." });
@@ -304,7 +321,8 @@ async function saveConfig(req, res) {
     const nome = typeof instance_name === "string" ? instance_name.trim() : "";
     const configJson = JSON.stringify({
       api_url: plataforma && typeof api_url === "string" && api_url.trim() ? api_url.trim() : (atual.api_url || DEFAULT_API_URL),
-      api_key: plataforma && typeof api_key === "string" && api_key.trim() && !api_key.endsWith("...") ? api_key.trim() : (atual.api_key && atual.api_key !== DEFAULT_API_KEY ? atual.api_key : ""),
+      // nunca persiste a chave global (ela vive so no .env); chave propria so se a plataforma definiu
+      api_key: plataforma && typeof api_key === "string" && api_key.trim() && !api_key.endsWith("...") && api_key.trim() !== DEFAULT_API_KEY ? api_key.trim() : (atual.api_key && atual.api_key !== DEFAULT_API_KEY ? atual.api_key : ""),
       instance_name: plataforma && nome ? nome : `empresa_${req.empresa_id}`,
       // token do webhook de atendimento: gerado por whatsappAtendimento, nunca vem do formulario
       ...(atual.webhook_token ? { webhook_token: atual.webhook_token } : {}),
@@ -505,6 +523,7 @@ module.exports = {
   saveConfig,
   getConfig,
   getEvolutionConfig,
+  ehServidorProprio,
   formatarNumeroComNonoDigito,
   ativarWebhookInstancia,
   statusWebhookInstancia,

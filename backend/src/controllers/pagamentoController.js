@@ -8,7 +8,7 @@ const { validarAssinaturaWebhook } = require("../utils/mpSignature");
 const { liberarUsuario } = require("./mikrotikAPIController");
 const { gerarAcessoTemporario } = require("./authTempController");
 const { obterSenhaRadius } = require("../utils/radiusPassword");
-const { bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, planoEhInterno, macJaConectado } = require("../utils/leadUtils");
+const { bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, planoEhInterno, macJaConectado, verificarSaldoRadius } = require("../utils/leadUtils");
 const { extrairCpfPagador, cpfCompativel, PAGADOR_DESCONHECIDO } = require("../utils/pagadorCpf");
 const { baseUrlPublica } = require("../utils/baseUrl");
 const { validarCPF } = require("../utils/cpf");
@@ -1438,6 +1438,31 @@ exports.liberarPixTrial = async (req, res) => {
     //     Nada e' gravado (nem trial_liberado_em), entao nao consome o limite de trials.
     // Username REAL do RADIUS: separado por empresa (o mesmo que liberarUsuario usa na aprovacao)
     const usernameTrial = await resolverUsername(pag.empresa_id, cpfCliente);
+
+    // 3.0 O trial REGRAVA o acesso do CPF (gerarAcessoTemporario apaga radcheck/radreply/radusergroup):
+    //     quem ja tem saldo ativo perderia o tempo pago ao gerar um PIX para renovar, e o mesmo caminho
+    //     serviria para apagar o saldo de um CPF alheio. Com saldo nao se grava NADA (nem
+    //     trial_liberado_em, entao nao gasta o limite de trials) e nao se devolve credencial: o cliente
+    //     segue com o acesso que ja tem e o PIX continua valido. Erro de banco = nao libera o trial.
+    let saldoTrial;
+    try {
+      saldoTrial = await verificarSaldoRadius(usernameTrial);
+    } catch (errSaldo) {
+      console.error("[pix-trial] nao foi possivel conferir o saldo:", errSaldo.message);
+      return res.status(503).json({ message: "Nao foi possivel liberar o acesso free agora" });
+    }
+    if (saldoTrial.existe && saldoTrial.temSaldo) {
+      return res.json({ ok: false, ja_tem_acesso: true });
+    }
+    // Mesmo criterio da geracao do PIX (defesa extra: sem saldo ele devolve false; erro = recusa)
+    try {
+      if (await bloqueiaPagamentoAlheio({ cpf: cpfCliente, mac: pag.mac, empresaId: pag.empresa_id })) {
+        return res.json({ ok: false, ja_tem_acesso: true });
+      }
+    } catch (errAlheio) {
+      console.error("[pix-trial] bloqueiaPagamentoAlheio:", errAlheio.message);
+      return res.status(503).json({ message: "Nao foi possivel liberar o acesso free agora" });
+    }
     const sessaoAberta = await tratarSessaoAtiva({
       username: usernameTrial, mac: pag.mac, empresaId: pag.empresa_id, manterMesmoAparelho: true,
     });

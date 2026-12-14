@@ -8,6 +8,12 @@ const { temColuna } = require('../utils/schemaCache');
 const { TIPOS_GATEWAY } = require('../constants/tiposGateway');
 const { ssidDoPeer } = require('../utils/ssid');
 const { linhasWifi } = require('../utils/wifiScript');
+const { comTrava } = require('../utils/limitePlano');
+const { obterStatus, tabelaInexistente } = require('../utils/assinatura');
+const { ehDonoPlataforma } = require('../utils/donoPlataforma');
+
+const FOLGA_PEERS = 2;      // peers alem dos equipamentos do plano (o peer nasce antes do equipamento)
+const TETO_PEERS_ILIMITADO = 50;
 
 const WG_URL = `http://127.0.0.1:${process.env.WG_PANEL_PORT || '51821'}`;
 const WG_PASS = process.env.WG_PASS || '';
@@ -172,7 +178,36 @@ exports.getVpnStatus = async (req, res) => {
   }
 };
 
+/**
+ * Limite de peers por empresa = limite efetivo de equipamentos do plano + 2 de folga; plano ilimitado = 50.
+ * Cada peer e' um cliente WireGuard real (chave privada, IP da VPN): sem teto uma empresa enche a faixa 10.8.0.0/24.
+ * @returns {Promise<null | {status:number, message:string}>} null = pode criar
+ */
+async function conferirLimitePeers(req) {
+  if (req.user && req.user.role === 'super_admin' && (await ehDonoPlataforma(req.user.id, req.user.role).catch(() => false))) return null;
+  let limite = TETO_PEERS_ILIMITADO;
+  try {
+    const st = await obterStatus(req.empresa_id);
+    if (st && st.max_equipamentos != null) limite = Number(st.max_equipamentos) + FOLGA_PEERS;
+  } catch (err) {
+    if (!tabelaInexistente(err)) {
+      console.error('Erro ao ler limite de peers:', err.message);
+      return { status: 503, message: 'Não foi possível verificar o limite do plano agora. Tente novamente em instantes.' };
+    }
+  }
+  const [[{ n }]] = await db.execute('SELECT COUNT(*) AS n FROM empresa_vpn_peers WHERE empresa_id = ?', [req.empresa_id]);
+  if (Number(n) >= limite) {
+    return { status: 403, message: `Limite de peers da VPN atingido (${limite}). Remova peers sem uso ou faça upgrade da assinatura.` };
+  }
+  return null;
+}
+
 exports.createClient = async (req, res) => {
+  // Serializa por empresa: contar + criar no wg-easy + gravar nao pode rodar em paralelo (furava o limite).
+  return comTrava(`${req.empresa_id}:peers`, () => criarClienteSerializado(req, res));
+};
+
+const criarClienteSerializado = async (req, res) => {
   try {
     const nome = String(req.body && req.body.name != null ? req.body.name : "").trim();
     if (typeof (req.body && req.body.name) !== "string" || !nome || nome.length > 60) {
@@ -184,6 +219,8 @@ exports.createClient = async (req, res) => {
       return res.status(400).json({ message: "Tipo de equipamento inválido" });
     }
     const tipo = tipoBruto || "mikrotik";
+    const bloqueio = await conferirLimitePeers(req);
+    if (bloqueio) return res.status(bloqueio.status).json({ message: bloqueio.message });
     const comTipo = await temColuna("empresa_vpn_peers", "tipo");
     if (!comTipo && tipo !== "mikrotik") {
       return res.status(503).json({ message: "Atualização pendente no servidor: rode `node migrations/078_vpn_peers_tipo.js` para escolher o tipo do equipamento." });
