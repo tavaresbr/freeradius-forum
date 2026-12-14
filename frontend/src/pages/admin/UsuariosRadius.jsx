@@ -2,8 +2,11 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import AdminLayout from '@/components/admin/AdminLayout';
+import { useAuth } from '../../contexts/AuthContext';
 
 const UsuariosRadius = () => {
+  const { hasPermission } = useAuth();
+  const podeCriar = hasPermission('configuracoes', 'ver'); // criar conta sem plano: so Administrador
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [planos, setPlanos] = useState([]);
@@ -76,14 +79,16 @@ const UsuariosRadius = () => {
       <div className="p-4 max-w-6xl">
         <h2 className="text-xl font-bold mb-4">Usuários Radius</h2>
 
+        {podeCriar && (
         <button
           onClick={() => setMostrarModal(true)}
           className="mb-4 bg-green-600 hover:bg-green-700 text-white py-2 px-4 rounded-xl"
         >
           Novo Usuário
         </button>
+        )}
 
-        {mostrarModal && (
+        {podeCriar && mostrarModal && (
           <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50">
             <div className="bg-[#1a1d27] rounded-lg border border-gray-700 p-6 w-full max-w-md">
               <h3 className="text-lg font-semibold mb-4">Novo Usuário RADIUS</h3>

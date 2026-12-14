@@ -197,3 +197,36 @@ test('importacao: rotas que gravam exigem configuracoes', () => {
   }
   assert.match(ler('../frontend/src/pages/admin/ImportarClientes.jsx'), /Somente um Administrador pode importar/);
 });
+
+// Usuario Padrao (ver/criar/editar em leads, sem excluir) com o checkPermissao real
+test('permissaoLeads: Usuario Padrao apaga agendada/etiqueta/resposta rapida mas nao outros DELETE', async () => {
+  const { stub } = require('../helpers/mocks');
+  stub('db.js', { execute: async () => [[{ total: 1 }]] });
+  stub('src/controllers/grupoPermissaoController.js', {
+    getPermissoesConsolidadas: async () => ({ leads: { ver: true, criar: true, editar: true, excluir: false } }),
+  });
+  const cp = require.resolve('../../src/middleware/checkPermissao.js');
+  const alvo = require.resolve('../../src/routes/atendimentoRoutes.js');
+  delete require.cache[cp];
+  delete require.cache[alvo];
+  const router = require(alvo);
+  const rodar = async (method, p) => {
+    let passou = false; const res = criarRes();
+    await router.permissaoLeads({ method, path: p, user: { id: 7, role: 'operator' } }, res, () => { passou = true; });
+    return { passou, status: res.statusCode };
+  };
+  for (const p of ['/agendadas/5', '/etiquetas/2', '/respostas-rapidas/9']) {
+    assert.strictEqual((await rodar('DELETE', p)).passou, true, p);
+  }
+  const barrado = await rodar('DELETE', '/nao-perturbe/3');
+  assert.strictEqual(barrado.passou, false);
+  assert.strictEqual(barrado.status, 403);
+  delete require.cache[alvo];
+  delete require.cache[cp];
+});
+
+test('server.js monta /api/atendimento com permissaoLeads', () => {
+  const s = ler('server.js');
+  assert.match(s, /app\.use\("\/api\/atendimento", auth, tenant, exigeAssinatura, atendimentoRoutes\.permissaoLeads, exigeRecurso\('whatsapp'\), atendimentoRoutes\)/);
+  assert.ok(!/\/api\/atendimento"[^\n]*checkPermissao\('leads'\)/.test(s));
+});

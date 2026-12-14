@@ -193,7 +193,7 @@ const registrarWebhook = (cfg, { url, email, authToken }) =>
       apiVersion: 3,
       authToken,
       sendType: "SEQUENTIALLY",
-      events: ["PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"],
+      events: ["PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", "PAYMENT_REFUNDED", "PAYMENT_CHARGEBACK_REQUESTED", "PAYMENT_CHARGEBACK_DISPUTE"],
     },
   });
 
