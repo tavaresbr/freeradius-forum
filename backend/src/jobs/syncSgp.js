@@ -11,7 +11,7 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '..', '.env') });
 const db = require('../../db');
 const sgp = require('../utils/sgpClient');
-const { sugerirMapeamento, processarImportacao } = require('../utils/importCadastros');
+const { sugerirMapeamento, processarImportacaoEmLotes: processarImportacao } = require('../utils/importCadastros');
 
 let rodando = false;
 

@@ -1,5 +1,6 @@
 // src/controllers/complianceController.js
 const db = require("../../db");
+const { linhaCsv } = require("../utils/csvSeguro");
 
 exports.buscarLogs = async (req, res) => {
   try {
@@ -154,7 +155,7 @@ exports.exportarCSV = async (req, res) => {
       const inicio = r.inicio_conexao ? new Date(r.inicio_conexao).toISOString().replace("T", " ").slice(0, 19) : "";
       const fim = r.fim_conexao ? new Date(r.fim_conexao).toISOString().replace("T", " ").slice(0, 19) : "";
       const duracao = formatDuracao(r.duracao_segundos || 0);
-      return [
+      return linhaCsv([
         r.username || "",
         r.cpf || "",
         r.mac || "",
@@ -172,9 +173,7 @@ exports.exportarCSV = async (req, res) => {
         r.bytes_saida || 0,
         r.motivo_desconexao || "",
         r.auth_result || "",
-      ]
-        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
-        .join(",");
+      ]);
     });
 
     const csv = [header, ...csvRows].join("\n");

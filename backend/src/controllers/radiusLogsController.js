@@ -1,5 +1,6 @@
 // src/controllers/radiusLogsController.js
 const db = require("../../db");
+const { linhaCsv } = require("../utils/csvSeguro");
 const { parseCalledStationId } = require("../utils/apInfo");
 
 /**
@@ -177,7 +178,7 @@ exports.exportarCSV = async (req, res) => {
         r.bytes_saida ?? 0,
         (r.motivo_desconexao || "").replace(/,/g, " "),
       ];
-      return fields.map((f) => `"${String(f).replace(/"/g, '""')}"`).join(",");
+      return linhaCsv(fields);
     });
 
     const csv = header + csvRows.join("\n");

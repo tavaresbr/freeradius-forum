@@ -22,15 +22,17 @@ async function expurgaMidia() {
   if (dias === 0) return { desligado: true };
   emExecucao = true;
   let apagadas = 0;
+  let ultimoId = 0; // pagina por id: arquivo que nao pode ser apagado (erro != ENOENT) nao e' relido pelos lotes seguintes
   try {
     if (!(await temColuna("whatsapp_mensagens", "midia_expirada_em"))) return { sem_migration: true };
     for (let i = 0; i < MAX_LOTES; i++) {
       const [rows] = await db.query(
         `SELECT id, empresa_id, midia_path FROM whatsapp_mensagens
-          WHERE midia_path IS NOT NULL AND criado_em < DATE_SUB(NOW(), INTERVAL ? DAY) ORDER BY id LIMIT ${LOTE}`,
-        [dias]
+          WHERE id > ? AND midia_path IS NOT NULL AND criado_em < DATE_SUB(NOW(), INTERVAL ? DAY) ORDER BY id LIMIT ${LOTE}`,
+        [ultimoId, dias]
       );
       if (!rows.length) break;
+      ultimoId = Number(rows[rows.length - 1].id);
       for (const r of rows) {
         const abs = midiaUtil.caminhoAbsoluto(r.midia_path);
         if (abs) {

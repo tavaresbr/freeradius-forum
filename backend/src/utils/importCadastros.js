@@ -3,6 +3,10 @@ const { validarCPF } = require("./cpf");
 const { normalizarDataNascimento } = require("./dataNascimento");
 
 const MAX_LINHAS = 20000;
+const MAX_COLUNAS = 200;
+const MAX_TAM_CELULA = 5000;
+const MAX_XLSX_DESCOMPRIMIDO = 50 * 1024 * 1024; // soma dos tamanhos declarados no diretorio central do zip
+const MAX_XLSX_ENTRADAS = 2000;
 const LOTE = 500;
 
 // Campos de destino aceitos na importacao, com apelidos para o mapeamento automatico
@@ -221,6 +225,22 @@ async function processarImportacao(linhas, mapeamento, empresaId, { sistemaOrige
   return resumo;
 }
 
+/**
+ * Igual a processarImportacao, mas aceita mais que MAX_LINHAS (ex.: SGP com muitos clientes):
+ * processa em lotes de ate MAX_LINHAS e soma os resumos. Limite: duplicados entre lotes diferentes
+ * contam como "atualizados" (na simulacao, como "criados").
+ */
+async function processarImportacaoEmLotes(linhas, mapeamento, empresaId, opcoes = {}) {
+  if (linhas.length <= MAX_LINHAS) return processarImportacao(linhas, mapeamento, empresaId, opcoes);
+  const total = { total: 0, criados: 0, atualizados: 0, ignorados: 0, erros: [] };
+  for (let i = 0; i < linhas.length; i += MAX_LINHAS) {
+    const r = await processarImportacao(linhas.slice(i, i + MAX_LINHAS), mapeamento, empresaId, opcoes);
+    total.total += r.total; total.criados += r.criados; total.atualizados += r.atualizados; total.ignorados += r.ignorados;
+    for (const e of r.erros) total.erros.push({ ...e, linha: e.linha + i });
+  }
+  return total;
+}
+
 /** Le CSV (UTF-8 ou Latin-1, delimitador , ; ou tab, aspas RFC 4180). */
 function parseCsv(buffer) {
   let s = buffer.toString("utf8");
@@ -230,8 +250,21 @@ function parseCsv(buffer) {
   const cont = (ch) => primeira.split(ch).length - 1;
   const delim = [";", "\t", ","].reduce((a, b) => (cont(b) > cont(a) ? b : a), ",");
 
+  // Limites aplicados DURANTE a leitura: arquivo malicioso aborta cedo, sem montar tudo na memoria.
   const linhas = [];
   let campo = "", reg = [], aspas = false;
+  const fechaCampo = () => {
+    reg.push(campo); campo = "";
+    if (reg.length > MAX_COLUNAS) throw new Error(`Máximo de ${MAX_COLUNAS} colunas por arquivo`);
+  };
+  const fechaLinha = () => {
+    fechaCampo();
+    if (reg.some((x) => x !== "")) {
+      linhas.push(reg);
+      if (linhas.length > MAX_LINHAS + 1) throw new Error(`Máximo de ${MAX_LINHAS} linhas por importação`);
+    }
+    reg = [];
+  };
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (aspas) {
@@ -239,16 +272,14 @@ function parseCsv(buffer) {
       else if (c === '"') aspas = false;
       else campo += c;
     } else if (c === '"') aspas = true;
-    else if (c === delim) { reg.push(campo); campo = ""; }
+    else if (c === delim) fechaCampo();
     else if (c === "\n" || c === "\r") {
       if (c === "\r" && s[i + 1] === "\n") i++;
-      reg.push(campo); campo = "";
-      if (reg.some((x) => x !== "")) linhas.push(reg);
-      reg = [];
+      fechaLinha();
     } else campo += c;
+    if (campo.length > MAX_TAM_CELULA) throw new Error(`Célula com mais de ${MAX_TAM_CELULA} caracteres: arquivo inválido`);
   }
-  reg.push(campo);
-  if (reg.some((x) => x !== "")) linhas.push(reg);
+  fechaLinha();
   return matrizParaObjetos(linhas);
 }
 
@@ -269,16 +300,51 @@ function matrizParaObjetos(matriz) {
   return { cabecalhos, linhas };
 }
 
+/**
+ * Confere o diretorio central do zip (sem descomprimir nada): soma dos tamanhos descomprimidos
+ * declarados e numero de entradas. Protege contra "zip bomb" antes de entregar o arquivo ao exceljs
+ * (o inflate do JSZip tambem confere o tamanho real contra o declarado).
+ */
+function conferirZipXlsx(buffer) {
+  const invalido = () => new Error("Arquivo XLSX inválido ou corrompido");
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22 || buffer.readUInt32LE(0) !== 0x04034b50) throw invalido();
+  let eocd = -1;
+  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 22 - 65535); i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw invalido();
+  const entradas = buffer.readUInt16LE(eocd + 10);
+  const tamCd = buffer.readUInt32LE(eocd + 12);
+  let pos = buffer.readUInt32LE(eocd + 16);
+  if (entradas === 0xffff || tamCd === 0xffffffff || pos === 0xffffffff) throw new Error("Planilha XLSX grande demais (zip64 não suportado)");
+  if (entradas > MAX_XLSX_ENTRADAS) throw new Error("Planilha XLSX com arquivos internos demais");
+  let soma = 0;
+  for (let n = 0; n < entradas; n++) {
+    if (pos + 46 > buffer.length || buffer.readUInt32LE(pos) !== 0x02014b50) throw invalido();
+    const descomprimido = buffer.readUInt32LE(pos + 24);
+    if (descomprimido === 0xffffffff) throw new Error("Planilha XLSX grande demais (zip64 não suportado)");
+    soma += descomprimido;
+    if (soma > MAX_XLSX_DESCOMPRIMIDO) {
+      throw new Error(`Planilha XLSX grande demais depois de descompactada (máximo ${Math.round(MAX_XLSX_DESCOMPRIMIDO / 1048576)} MB)`);
+    }
+    pos += 46 + buffer.readUInt16LE(pos + 28) + buffer.readUInt16LE(pos + 30) + buffer.readUInt16LE(pos + 32);
+  }
+}
+
 /** Le a primeira planilha de um .xlsx. */
 async function parseXlsx(buffer) {
+  conferirZipXlsx(buffer);
   const ExcelJS = require("exceljs");
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buffer);
   const ws = wb.worksheets[0];
   if (!ws) return { cabecalhos: [], linhas: [] };
+  if (ws.columnCount > MAX_COLUNAS) throw new Error(`Máximo de ${MAX_COLUNAS} colunas por arquivo`);
+  if (ws.rowCount > MAX_LINHAS * 5) throw new Error(`Máximo de ${MAX_LINHAS} linhas por importação`);
   const valorCelula = (v) => {
     if (v == null) return "";
     if (v instanceof Date) return v;
+    if (typeof v === "string" && v.length > MAX_TAM_CELULA) throw new Error(`Célula com mais de ${MAX_TAM_CELULA} caracteres: arquivo inválido`);
     if (typeof v === "object") {
       if (Array.isArray(v.richText)) return v.richText.map((t) => t.text).join("");
       if (v.result !== undefined) return valorCelula(v.result);
@@ -291,7 +357,8 @@ async function parseXlsx(buffer) {
   ws.eachRow({ includeEmpty: false }, (row) => {
     const r = [];
     for (let c = 1; c <= ws.columnCount; c++) r.push(valorCelula(row.getCell(c).value));
-    matriz.push(r);
+    if (r.some((x) => x !== "")) matriz.push(r);
+    if (matriz.length > MAX_LINHAS + 1) throw new Error(`Máximo de ${MAX_LINHAS} linhas por importação`);
   });
   return matrizParaObjetos(matriz);
 }
@@ -308,7 +375,7 @@ const MODELO_CSV =
   "Maria da Silva;529.982.247-25;17/05/1990;(93) 99999-0000;maria@exemplo.com;1234567;68000-000;Rua das Flores;100;Casa;Centro;Santarém;PA;1001;Cliente antigo\r\n";
 
 module.exports = {
-  CAMPOS, MAX_LINHAS, MODELO_CSV,
+  CAMPOS, MAX_LINHAS, MAX_COLUNAS, MAX_TAM_CELULA, MODELO_CSV, conferirZipXlsx, processarImportacaoEmLotes,
   sugerirMapeamento, normalizarLinha, normalizarDataImport, formatarTelefone, formatarCep,
   processarImportacao, parseCsv, lerPlanilha,
 };

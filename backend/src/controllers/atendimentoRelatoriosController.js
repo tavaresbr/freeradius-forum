@@ -144,8 +144,17 @@ async function montarContexto(empresaId, conversa) {
 
 /** Reserva 1 resposta do limite mensal do plano (true = pode usar). */
 async function reservarCota(empresaId) {
-  const st = await obterStatus(empresaId).catch(() => ({}));
-  return iaUso.reservar(empresaId, st.ia_respostas_mes == null ? null : Number(st.ia_respostas_mes));
+  let limite;
+  try {
+    const st = await obterStatus(empresaId);
+    if (!st || typeof st !== "object") throw new Error("status vazio");
+    limite = st.ia_respostas_mes == null ? null : Number(st.ia_respostas_mes); // null so com status obtido = ilimitado
+  }
+  catch (e) {
+    console.warn(`[atendimento] status do plano indisponivel (empresa ${empresaId}):`, e.message);
+    throw Object.assign(new Error("Não foi possível conferir o limite da IA agora. Tente de novo."), { status: 503 });
+  }
+  return iaUso.reservar(empresaId, limite);
 }
 
 // POST /api/atendimento/conversas/:id/sugerir  -> { sugestao }

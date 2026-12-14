@@ -1,4 +1,4 @@
-const { sugerirMapeamento, processarImportacao, CAMPOS } = require("../utils/importCadastros");
+const { sugerirMapeamento, processarImportacaoEmLotes: processarImportacao, CAMPOS } = require("../utils/importCadastros");
 const sgp = require("../utils/sgpClient");
 const db = require("../../db");
 

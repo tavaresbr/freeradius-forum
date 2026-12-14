@@ -178,7 +178,7 @@ test('expurgo: apaga so arquivos de uploads/whatsapp, marca a mensagem e respeit
     let lote = 0;
     const db = criarDb((sql) => {
       if (/INFORMATION_SCHEMA\.COLUMNS/.test(sql)) return [[{ n: 1 }]];
-      if (/FROM whatsapp_mensagens\s+WHERE midia_path IS NOT NULL/.test(sql)) return lote++ ? [[]] : [[
+      if (/FROM whatsapp_mensagens\s+WHERE id > \? AND midia_path IS NOT NULL/.test(sql)) return lote++ ? [[]] : [[
         { id: 1, empresa_id: 7, midia_path: `teste-${process.pid}/a.jpg` },
         { id: 2, empresa_id: 7, midia_path: `../../../../${fora}` }, // tentativa de sair da pasta
         { id: 3, empresa_id: 7, midia_path: `teste-${process.pid}/ja-apagado.jpg` },
@@ -194,7 +194,7 @@ test('expurgo: apaga so arquivos de uploads/whatsapp, marca a mensagem e respeit
     assert.strictEqual(ups.length, 3);
     for (const u of ups) assert.match(u.sql, /empresa_id = \?/);
     const sel = db.calls.find((c) => /midia_path IS NOT NULL/.test(c.sql));
-    assert.deepStrictEqual(sel.params, [30]);
+    assert.deepStrictEqual(sel.params, [0, 30]);
 
     process.env.MIDIA_RETENCAO_DIAS = '0';
     assert.deepStrictEqual(await carregar('src/jobs/expurgaMidia.js', { db: criarDb() })(), { desligado: true });

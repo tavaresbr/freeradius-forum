@@ -11,6 +11,7 @@ const atec = require("../controllers/alertasTecnicosController");
 const indic = require("../controllers/indicacoesController");
 const grp = require("../controllers/atendimentoGruposController");
 const checkPermissao = require("../middleware/checkPermissao");
+const exigeRecurso = require("../middleware/recurso");
 const { sugestaoIaLimiter, atendimentoEnvioLimiter, novaConversaLimiter } = require("../middleware/rateLimiters");
 
 const router = express.Router();
@@ -78,7 +79,8 @@ router.get("/contatos", contatos.listarContatos);
 router.get("/grupos/origens", grp.origens);
 router.get("/grupos", grp.listar);
 router.get("/grupos/:jid/previa", grp.previa);
-router.get("/grupos/:jid/membros/export", grp.exportar);
+// exporta telefones de terceiros: como a exportacao da base de clientes (Administrador + recurso `exportacao`)
+router.get("/grupos/:jid/membros/export", cfg, exigeRecurso("exportacao"), grp.exportar);
 router.post("/grupos/:jid/importar", novaConversaLimiter, grp.importar);
 router.post("/conversas", novaConversaLimiter, x.novaConversa);
 router.post("/conversas/:id/notas", x.criarNota);
