@@ -10,13 +10,29 @@ const app = express()
 // (necessario pro rate-limit por IP e pros logs de compliance).
 app.set('trust proxy', 1)
 
-// Prevenir crash do processo por erros não tratados do node-routeros (!empty)
+// Prevenir crash do processo por erros nao tratados do node-routeros (!empty) e por quedas de socket do
+// roteador (VPN caiu, roteador reiniciou): sao esperados e nao justificam derrubar o painel inteiro.
+const { erroDeSocketRouterOS } = require('./src/utils/conexaoRouterOS')
+function erroNaoFatalRouterOS(err) {
+  if (!err) return false
+  if (err.errno === 'UNKNOWNREPLY' || (err.message && String(err.message).includes('!empty'))) return true
+  return erroDeSocketRouterOS(err)
+}
 process.on('uncaughtException', (err) => {
-  if (err.errno === 'UNKNOWNREPLY' || (err.message && err.message.includes('!empty'))) {
-    console.warn('RouterOS !empty reply handled (non-fatal)');
+  if (erroNaoFatalRouterOS(err)) {
+    console.warn('RouterOS: erro de conexao/resposta tratado (nao fatal):', (err && (err.code || err.errno || err.message)) || 'desconhecido');
     return;
   }
   console.error('Uncaught Exception:', err);
+  process.exit(1);
+});
+process.on('unhandledRejection', (reason) => {
+  if (erroNaoFatalRouterOS(reason)) {
+    console.warn('RouterOS: rejeicao tratada (nao fatal):', (reason && (reason.code || reason.errno || reason.message)) || 'desconhecido');
+    return;
+  }
+  // Comportamento do Node: promise rejeitada sem tratamento encerra o processo. Mantido para erros que nao sao do roteador.
+  console.error('Unhandled Rejection:', reason);
   process.exit(1);
 });
 

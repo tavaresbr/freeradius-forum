@@ -1,7 +1,7 @@
 const db = require("../../db");
 const { resolverUsername, nomesPossiveis, RE_PREFIXO, baseDe } = require("../utils/usernameRadius");
-const { RouterOSAPI } = require("node-routeros");
 require("../utils/routerosPatch"); // !empty do RouterOS 7 (ver utils/routerosPatch.js)
+const { criarConexao, fecharConexao } = require("../utils/conexaoRouterOS");
 const axios = require("axios");
 const { notificarLiberacao } = require("../services/whatsappNotify");
 const { upgradeSessaoCoA } = require("../utils/coa");
@@ -10,12 +10,13 @@ const { verificarSaldoRadius, macJaConectado } = require("../utils/leadUtils");
 
 async function obterInformacoes(req, res) {
   const { id } = req.params;
+  let conn;
 
   try {
     const [[mikrotik]] = await db.execute("SELECT * FROM mikrotiks WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
     if (!mikrotik) return res.status(404).json({ message: "Mikrotik não encontrado" });
 
-    const conn = new RouterOSAPI({
+    conn = criarConexao({
       host: mikrotik.ip,
       user: mikrotik.usuario,
       password: mikrotik.senha,
@@ -27,7 +28,7 @@ async function obterInformacoes(req, res) {
     await conn.connect();
 
     const [resource] = await conn.write("/system/resource/print");
-    await conn.close();
+    await fecharConexao(conn);
 
     return res.json({
       modelo: resource["board-name"] || "Desconhecido",
@@ -38,6 +39,8 @@ async function obterInformacoes(req, res) {
   } catch (err) {
     console.error("Erro ao obter informações do Mikrotik:", err.message);
     return res.status(500).json({ message: "Falha na conexão com o Mikrotik" });
+  } finally {
+    await fecharConexao(conn);
   }
 }
 
@@ -396,7 +399,7 @@ async function removerUsuarioPorMac(mac, limparRadius = true, empresaId = null) 
       return { success: true, message: "RADIUS limpo (MikroTik nao encontrada)", results: resultados };
     }
 
-    conn = new RouterOSAPI({
+    conn = criarConexao({
       host: mikrotik.ip,
       user: mikrotik.usuario,
       password: mikrotik.senha,

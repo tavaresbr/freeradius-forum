@@ -6,24 +6,25 @@ const db = require("../../db")
 const { getDriver } = require("../gateways");
 const { resolveHotspotHtmlDir, aplicarPadroesHotspot, ehInterfaceTunel } = require("../utils/hotspotSetup");
 const { obterInformacoes } = require("../controllers/mikrotikAPIController");
-const { exec } = require("child_process");
 const { listarPeersDaEmpresa } = require("../controllers/wireguardController");
 const { peersLivres } = require("../utils/vpnPeers");
 const { credenciaisRoteador } = require("../utils/roteadorAdmin");
-const { checarLimiteSeguro } = require("../utils/assinatura");
+const { criarComLimite } = require("../utils/limitePlano");
+const { criarConexao, fecharConexao } = require("../utils/conexaoRouterOS");
+const { baixarArquivo } = require("../utils/baixarNoRoteador");
+const { descreverErro } = require("../utils/mikrotikClient");
+const { reloadFreeRADIUS } = require("../utils/reloadRadius");
+const { limitarEscritaEquipamento } = require("../middleware/limitesPainel");
+const { ipNaVpn, ipEhDePeerDaEmpresa } = require("../utils/vpnIp");
+const { ehDonoPlataforma } = require("../utils/donoPlataforma");
 const { trilhaDaEmpresa } = require("../utils/trilhaAtivacao");
 const { criarPlanoPadraoEquipamento } = require("../utils/empresaSetup");
 const { ipGatewayValido, controllerPermitido } = require("../utils/destinoGateway");
 const { temColuna } = require("../utils/schemaCache");
 
-// FreeRADIUS só lê NAS clients na inicialização, precisamos recarregar após mudanças
-function reloadFreeRADIUS() {
-  exec("systemctl restart freeradius", (err) => {
-    if (err) console.error("⚠️ Erro ao reiniciar FreeRADIUS:", err.message);
-    else console.log("✅ FreeRADIUS recarregado com novos NAS clients.");
-  });
-}
-console.log("DEBUG obterInformacoes:", typeof obterInformacoes);
+// FreeRADIUS só lê NAS clients na inicialização: `reloadFreeRADIUS` (utils/reloadRadius) pede o restart
+// coalescido (1 por vez, no maximo 1 a cada 30 s). Escrita de equipamento tambem tem limite por usuario.
+router.use(limitarEscritaEquipamento);
 
 const { TIPOS_GATEWAY } = require("../constants/tiposGateway");
 
@@ -50,6 +51,13 @@ function validarGateway(body, { ipAtual } = {}) {
   } = body;
 
   if (!nome || !ip) return { erro: "Nome e IP são obrigatórios." };
+  let portaNum = null;
+  if (porta !== undefined && porta !== null && porta !== "") {
+    portaNum = typeof porta === "number" ? porta : (typeof porta === "string" && /^\d{1,5}$/.test(porta.trim()) ? Number(porta.trim()) : NaN);
+    if (!Number.isInteger(portaNum) || portaNum < 1 || portaNum > 65535) {
+      return { erro: "Porta inválida: informe um número inteiro de 1 a 65535." };
+    }
+  }
   // O servidor conecta nesse IP e ele vira o cliente RADIUS (nas.nasname): so IP literal, nunca o
   // proprio servidor. IP ja gravado e nao alterado nao e' reavaliado (nao trava a edicao de cadastro antigo).
   if (typeof ip !== "string" || (ip.trim() !== String(ipAtual == null ? "" : ipAtual).trim() && !ipGatewayValido(ip))) {
@@ -57,7 +65,7 @@ function validarGateway(body, { ipAtual } = {}) {
   }
 
   if (tipo === "mikrotik") {
-    if (!usuario || !senha || !porta) return { erro: "Usuário, senha e porta são obrigatórios para MikroTik." };
+    if (!usuario || !senha || !portaNum) return { erro: "Usuário, senha e porta são obrigatórios para MikroTik." };
   } else if (tipo === "omada") {
     if (!senha) {
       return { erro: "Informe o Secret RADIUS (o mesmo cadastrado no RADIUS Profile do Omada)." };
@@ -86,7 +94,7 @@ function validarGateway(body, { ipAtual } = {}) {
       ip: ip.trim(),
       usuario: usuario || null,
       senha: senha || null,
-      porta: porta || null,
+      porta: portaNum,
       end_hotspot: end_hotspot || null,
       portal_id: portal_id || null,
       controller_url: controller_url || null,
@@ -110,6 +118,27 @@ async function portalDaEmpresa(portalId, empresaId) {
 }
 
 const MSG_IP_EM_USO = "Este IP já está em uso por outro equipamento.";
+
+/**
+ * IP da faixa da VPN so vale se for o de um peer DA PROPRIA empresa (o dono da plataforma passa).
+ * Mensagem generica: nao revela que o IP pertence a outra empresa.
+ * @returns {Promise<null | {status: number, message: string}>} null = liberado
+ */
+async function conferirIpDaVpn(req, ip) {
+  if (!ipNaVpn(ip)) return null;
+  if (req.user && req.user.role === "super_admin" && (await ehDonoPlataforma(req.user.id, req.user.role).catch(() => false))) return null;
+  let peers;
+  try {
+    peers = await listarPeersDaEmpresa(req.empresa_id);
+  } catch (err) {
+    console.error("Erro ao conferir peers da VPN:", err.message);
+    return { status: 503, message: "Não foi possível validar o IP da VPN agora. Tente novamente em instantes." };
+  }
+  if (!ipEhDePeerDaEmpresa(ip, peers)) {
+    return { status: 400, message: "IP inválido para este equipamento. Use o IP de um peer da VPN criado nesta empresa." };
+  }
+  return null;
+}
 
 /** Gateway usa FreeRADIUS (precisa de linha na tabela `nas`)? */
 function usaRadius(dados) {
@@ -151,8 +180,8 @@ router.post("/", async (req, res) => {
   }
 
   try {
-    const lim = await checarLimiteSeguro(req.empresa_id, "equipamentos");
-    if (!lim.ok) return res.status(403).json({ message: lim.mensagem });
+    const bloqueioVpn = await conferirIpDaVpn(req, dados.ip);
+    if (bloqueioVpn) return res.status(bloqueioVpn.status).json({ message: bloqueioVpn.message });
 
     if (!(await portalDaEmpresa(dados.portal_id, req.empresa_id))) {
       return res.status(400).json({ message: "Portal inválido." });
@@ -177,19 +206,28 @@ router.post("/", async (req, res) => {
       }
     }
 
-    const [insGw] = await db.execute(
-      `INSERT INTO mikrotiks
-        (empresa_id, nome, ip, usuario, senha, porta, end_hotspot, portal_id,
-         tipo, controller_url, controller_site, omadac_id, api_user, api_pass, verify_tls,
-         gwn_api_key, gwn_api_secret, gwn_network_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        req.empresa_id, dados.nome, dados.ip, dados.usuario, dados.senha, dados.porta,
-        dados.end_hotspot, dados.portal_id, dados.tipo, dados.controller_url,
-        dados.controller_site, dados.omadac_id, dados.api_user, dados.api_pass, dados.verify_tls,
-        dados.gwn_api_key, dados.gwn_api_secret, dados.gwn_network_id,
-      ]
-    );
+    // Limite do plano: checar + inserir sob trava e reconferir depois (pedidos simultaneos nao furam o plano).
+    const criado = await criarComLimite(req.empresa_id, "equipamentos", {
+      inserir: async () => {
+        const [ins] = await db.execute(
+          `INSERT INTO mikrotiks
+            (empresa_id, nome, ip, usuario, senha, porta, end_hotspot, portal_id,
+             tipo, controller_url, controller_site, omadac_id, api_user, api_pass, verify_tls,
+             gwn_api_key, gwn_api_secret, gwn_network_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            req.empresa_id, dados.nome, dados.ip, dados.usuario, dados.senha, dados.porta,
+            dados.end_hotspot, dados.portal_id, dados.tipo, dados.controller_url,
+            dados.controller_site, dados.omadac_id, dados.api_user, dados.api_pass, dados.verify_tls,
+            dados.gwn_api_key, dados.gwn_api_secret, dados.gwn_network_id,
+          ]
+        );
+        return ins;
+      },
+      desfazer: async (ins) => { await db.execute("DELETE FROM mikrotiks WHERE id = ? AND empresa_id = ?", [ins.insertId, req.empresa_id]); },
+    });
+    if (!criado.ok) return res.status(criado.status).json({ message: criado.mensagem });
+    const insGw = criado.resultado;
 
     // Planos padrao (LGPD/Lead) nascem sem equipamento: o primeiro cadastrado os assume.
     await db.execute(
@@ -325,6 +363,9 @@ router.put("/:id", async (req, res) => {
     }
     // IP unico globalmente tambem na edicao (todo tipo), sem revelar de quem e'.
     if (String(dados.ip).trim() !== String(atual.ip || "").trim()) {
+      // IP ja gravado e nao alterado nao e' reavaliado; so o novo passa pela regra da VPN.
+      const bloqueioVpn = await conferirIpDaVpn(req, dados.ip);
+      if (bloqueioVpn) return res.status(bloqueioVpn.status).json({ message: bloqueioVpn.message });
       const [ipEmUso] = await db.execute("SELECT id FROM mikrotiks WHERE ip = ? AND id <> ? LIMIT 1", [dados.ip, id]);
       if (ipEmUso.length > 0) return res.status(409).json({ message: MSG_IP_EM_USO });
     }
@@ -361,8 +402,10 @@ router.put("/:id", async (req, res) => {
           "INSERT INTO nas (empresa_id, nasname, shortname, type, secret, description) VALUES (?, ?, ?, 'other', ?, 'RADIUS Client')",
           [req.empresa_id, dados.ip, dados.nome, dados.senha]
         );
+        reloadFreeRADIUS(); // NAS novo
+      } else if (ipAntigo !== String(dados.ip).trim() || String(atual.senha || "") !== String(dados.senha || "")) {
+        reloadFreeRADIUS(); // so reinicia se o IP (nasname) ou o secret mudaram
       }
-      reloadFreeRADIUS();
     } else {
       // Gateway que nao usa RADIUS (unifi / omada modo API): remove NAS orfao se existir
       const [del] = await db.execute(
@@ -496,11 +539,11 @@ router.delete("/:id", async (req, res) => {
     if (nas.length > 0) {
       await db.execute("DELETE FROM nas WHERE nasname = ? AND (empresa_id = ? OR empresa_id IS NULL)", [ip, req.empresa_id]);
       console.log(`✅ NAS com IP ${ip} removido.`);
+      reloadFreeRADIUS();
     } else {
       console.warn(`⚠️ Nenhum NAS encontrado com IP ${ip}`);
     }
 
-    reloadFreeRADIUS();
     res.json({ message: "Removido com sucesso." });
   } catch (err) {
     console.error("❌ Erro ao deletar Mikrotik/NAS:", err);
@@ -533,12 +576,12 @@ router.post("/:id/info", somenteMikrotik, obterInformacoes);
 // Escanear Mikrotik para obter interfaces, pools e IPs
 router.post("/:id/scan", somenteMikrotik, async (req, res) => {
   const { id } = req.params;
+  let conn;
   try {
     const [[mikrotik]] = await db.execute("SELECT * FROM mikrotiks WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
     if (!mikrotik) return res.status(404).json({ message: "Mikrotik não encontrado" });
 
-    const { RouterOSAPI } = require("node-routeros");
-    const conn = new RouterOSAPI({
+    conn = criarConexao({
       host: mikrotik.ip,
       user: mikrotik.usuario,
       password: mikrotik.senha,
@@ -596,12 +639,14 @@ router.post("/:id/scan", somenteMikrotik, async (req, res) => {
     const radiusList = await timedQuery("/radius/print");
     result.radius = radiusList.map(r => ({ address: r.address, service: r.service }));
 
-    try { await conn.close(); } catch (e) {}
+    await fecharConexao(conn);
 
     res.json(result);
   } catch (err) {
     console.error("Erro ao escanear Mikrotik:", err.message);
-    res.status(500).json({ message: "Erro ao escanear: " + err.message });
+    res.status(500).json({ message: "Erro ao escanear: " + descreverErro(err) });
+  } finally {
+    await fecharConexao(conn);
   }
 });
 
@@ -699,7 +744,7 @@ router.post("/:id/enviar-hotspot", somenteMikrotik, async (req, res) => {
     });
   } catch (err) {
     console.error("Erro ao enviar hotspot:", err);
-    sendEvent({ type: "error", message: "Erro interno: " + err.message });
+    sendEvent({ type: "error", message: "Erro interno: " + descreverErro(err) });
   }
 
   hotspotEmExecucao.delete(chaveExecucao);
@@ -709,13 +754,16 @@ router.post("/:id/enviar-hotspot", somenteMikrotik, async (req, res) => {
 
 // Diagnostico do hotspot em um clique (so leitura): ver utils/diagnosticoHotspot.js
 const abrirConexaoDiagnostico = async (mikrotik) => {
-  const { RouterOSAPI } = require("node-routeros");
-  const conn = new RouterOSAPI({
+  const conn = criarConexao({
     host: mikrotik.ip, user: mikrotik.usuario, password: mikrotik.senha,
     port: mikrotik.porta || 8728, keepalive: false, timeout: 15,
   });
-  conn.on("error", () => {});
-  await conn.connect();
+  try {
+    await conn.connect();
+  } catch (err) {
+    await fecharConexao(conn);
+    throw err;
+  }
   return conn;
 };
 const diagnosticoEmAndamento = new Set();
@@ -871,9 +919,12 @@ router.post("/:id/corrigir-hotspot", somenteMikrotik, async (req, res) => {
   }
 });
 
-// Enviar apenas login.html para o Mikrotik (sem reconfigurar hotspot)
-router.post("/:id/enviar-login", somenteMikrotik, async (req, res) => {
+// Baixa um arquivo da plataforma no roteador (login.html / status.html) e CONFIRMA o resultado.
+// Qualquer falha (resposta de erro do roteador, timeout sem arquivo novo) vira 502: antes so "timeout" contava
+// e uma mensagem de erro do roteador era tratada como sucesso.
+async function enviarArquivoHotspot(req, res, { arquivo, rota, rotulo }) {
   const { id } = req.params;
+  let conn;
   try {
     const [[mikrotik]] = await db.execute(
       "SELECT * FROM mikrotiks WHERE id = ? AND empresa_id = ?",
@@ -881,8 +932,7 @@ router.post("/:id/enviar-login", somenteMikrotik, async (req, res) => {
     );
     if (!mikrotik) return res.status(404).json({ message: "Mikrotik não encontrado" });
 
-    const { RouterOSAPI } = require("node-routeros");
-    const conn = new RouterOSAPI({
+    conn = criarConexao({
       host: mikrotik.ip,
       user: mikrotik.usuario,
       password: mikrotik.senha,
@@ -890,157 +940,53 @@ router.post("/:id/enviar-login", somenteMikrotik, async (req, res) => {
       keepalive: false,
       timeout: 20000,
     });
-
     await conn.connect();
 
     const systemDomain = req.headers.host?.replace(/:\d+$/, "") || process.env.SYSTEM_DOMAIN;
-    const fetchUrl = `https://${systemDomain}/api/hotspot-login/${mikrotik.id}`;
-
-    const safeWrite = (path, args) => {
-      return Promise.race([
-        conn.write(path, args).catch(e => e.message),
-        new Promise(resolve => setTimeout(() => resolve("timeout"), 20000))
-      ]);
-    };
-
     // Resolve html-directory real do profile ativo (fallback: "hotspot").
     const htmlDir = await resolveHotspotHtmlDir(conn);
-    const dstPath = `${htmlDir}/login.html`;
+    const dstPath = `${htmlDir}/${arquivo}`;
 
-    let ok = false;
-    let mensagem = "";
+    const r = await baixarArquivo(conn, {
+      urlHttps: `https://${systemDomain}/api/${rota}/${mikrotik.id}`,
+      urlHttp: `http://${systemDomain}/api/${rota}/${mikrotik.id}`,
+      dstPath,
+    });
+    await fecharConexao(conn);
 
-    // Tentar HTTPS
-    try {
-      const r = await safeWrite("/tool/fetch", [
-        `=url=${fetchUrl}`,
-        `=dst-path=${dstPath}`,
-        "=mode=https",
-        "=check-certificate=no",
-      ]);
-      if (r !== "timeout") {
-        ok = true;
-        mensagem = `login.html enviado em ${dstPath} (HTTPS)`;
-      }
-    } catch (e) { /* tenta HTTP */ }
-
-    // Fallback HTTP
-    if (!ok) {
-      try {
-        const r = await safeWrite("/tool/fetch", [
-          `=url=http://${systemDomain}/api/hotspot-login/${mikrotik.id}`,
-          `=dst-path=${dstPath}`,
-          "=mode=http",
-        ]);
-        if (r !== "timeout") {
-          ok = true;
-          mensagem = `login.html enviado em ${dstPath} (HTTP)`;
-        }
-      } catch (e) { /* fallback manual */ }
+    if (r.ok) {
+      return res.json({ success: true, message: `${rotulo} enviado em ${dstPath} (${r.via}${r.confirmado ? "; confirmado no roteador" : ""})` });
     }
 
-    try { await conn.close(); } catch (e) {}
-
-    if (ok) {
-      res.json({ success: true, message: mensagem });
-    } else {
+    let manual;
+    if (arquivo === "login.html") {
       const [[empresa]] = await db.execute("SELECT id, slug FROM empresas WHERE id = ?", [req.empresa_id]);
-      const empresaId = empresa?.id || mikrotik.empresa_id || '';
-      const empresaSlug = empresa?.slug || 'default';
+      const empresaId = empresa?.id || mikrotik.empresa_id || "";
+      const empresaSlug = empresa?.slug || "default";
       const fallbackUrl = `https://${systemDomain}/hotspot/redirect/${mikrotik.id}?mac=$(mac)&ip=$(ip)&mikrotik_id=${mikrotik.id}&empresa_id=${empresaId}&empresa=${empresaSlug}`;
-      res.status(207).json({
-        success: false,
-        message: `Não conseguiu baixar automaticamente. Substitua ${dstPath} manualmente com redirect para: ${fallbackUrl}`
-      });
+      manual = `Substitua ${dstPath} manualmente com redirect para: ${fallbackUrl}`;
+    } else {
+      manual = `Baixe manualmente de: https://${systemDomain}/api/${rota}/${mikrotik.id}`;
     }
+    return res.status(502).json({
+      success: false,
+      message: `O roteador não conseguiu baixar ${dstPath} (${r.motivos.join(" | ") || "sem detalhe"}). Verifique DNS/rota do MikroTik até ${systemDomain}. ${manual}`,
+    });
   } catch (err) {
-    console.error("Erro ao enviar login.html:", err.message);
-    res.status(500).json({ message: "Erro ao conectar: " + err.message });
+    console.error(`Erro ao enviar ${arquivo}:`, err.message);
+    res.status(500).json({ message: "Erro ao conectar: " + descreverErro(err) });
+  } finally {
+    await fecharConexao(conn);
   }
-});
+}
+
+// Enviar apenas login.html para o Mikrotik (sem reconfigurar hotspot)
+router.post("/:id/enviar-login", somenteMikrotik, (req, res) =>
+  enviarArquivoHotspot(req, res, { arquivo: "login.html", rota: "hotspot-login", rotulo: "login.html" }));
 
 // Enviar status.html para o Mikrotik (sem reconfigurar hotspot)
-router.post("/:id/enviar-status", somenteMikrotik, async (req, res) => {
-  const { id } = req.params;
-  try {
-    const [[mikrotik]] = await db.execute(
-      "SELECT * FROM mikrotiks WHERE id = ? AND empresa_id = ?",
-      [id, req.empresa_id]
-    );
-    if (!mikrotik) return res.status(404).json({ message: "Mikrotik não encontrado" });
+router.post("/:id/enviar-status", somenteMikrotik, (req, res) =>
+  enviarArquivoHotspot(req, res, { arquivo: "status.html", rota: "hotspot-status", rotulo: "status.html" }));
 
-    const { RouterOSAPI } = require("node-routeros");
-    const conn = new RouterOSAPI({
-      host: mikrotik.ip,
-      user: mikrotik.usuario,
-      password: mikrotik.senha,
-      port: mikrotik.porta || 8728,
-      keepalive: false,
-      timeout: 20000,
-    });
-
-    await conn.connect();
-
-    const systemDomain = req.headers.host?.replace(/:\d+$/, "") || process.env.SYSTEM_DOMAIN;
-    const fetchUrl = `https://${systemDomain}/api/hotspot-status/${mikrotik.id}`;
-
-    const safeWrite = (path, args) => {
-      return Promise.race([
-        conn.write(path, args).catch(e => e.message),
-        new Promise(resolve => setTimeout(() => resolve("timeout"), 20000))
-      ]);
-    };
-
-    // Resolve html-directory real do profile ativo (fallback: "hotspot").
-    const htmlDir = await resolveHotspotHtmlDir(conn);
-    const dstPath = `${htmlDir}/status.html`;
-
-    let ok = false;
-    let mensagem = "";
-
-    // Tentar HTTPS
-    try {
-      const r = await safeWrite("/tool/fetch", [
-        `=url=${fetchUrl}`,
-        `=dst-path=${dstPath}`,
-        "=mode=https",
-        "=check-certificate=no",
-      ]);
-      if (r !== "timeout") {
-        ok = true;
-        mensagem = `status.html enviado em ${dstPath} (HTTPS)`;
-      }
-    } catch (e) { /* tenta HTTP */ }
-
-    // Fallback HTTP
-    if (!ok) {
-      try {
-        const r = await safeWrite("/tool/fetch", [
-          `=url=http://${systemDomain}/api/hotspot-status/${mikrotik.id}`,
-          `=dst-path=${dstPath}`,
-          "=mode=http",
-        ]);
-        if (r !== "timeout") {
-          ok = true;
-          mensagem = `status.html enviado em ${dstPath} (HTTP)`;
-        }
-      } catch (e) { /* fallback */ }
-    }
-
-    try { await conn.close(); } catch (e) {}
-
-    if (ok) {
-      res.json({ success: true, message: mensagem });
-    } else {
-      res.status(207).json({
-        success: false,
-        message: `Não conseguiu enviar ${dstPath} automaticamente. Baixe manualmente de: ${fetchUrl}`
-      });
-    }
-  } catch (err) {
-    console.error("Erro ao enviar status.html:", err.message);
-    res.status(500).json({ message: "Erro ao conectar: " + err.message });
-  }
-});
-
-module.exports = router
+module.exports = router;
+module.exports.validarGateway = validarGateway; // testes

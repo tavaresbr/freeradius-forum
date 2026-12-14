@@ -172,13 +172,41 @@ async function checarLimite(empresaId, tipo) {
   return { ok: n < limite, limite, usado: n, mensagem: `Limite do plano atingido: ${limite} ${def.rotulo}. Faça upgrade da assinatura.` };
 }
 
-/** Falha de infraestrutura (ex.: migration 031 ainda nao rodou) nao pode travar o painel. */
+/** Tabela ou coluna ausente (migration ainda nao rodou): compat, nao trava o painel. */
+function esquemaAusente(err) {
+  return tabelaInexistente(err) || (err && (err.code === "ER_BAD_FIELD_ERROR" || err.errno === 1054));
+}
+
+/**
+ * Checa o limite sem derrubar o painel quando so falta migration (tabela/coluna ausente => libera).
+ * Qualquer OUTRO erro (banco fora, timeout) falha FECHADO: `{ ok:false, status:503 }`, para que uma
+ * falha do banco nao vire "limite ilimitado". Quem usa deve responder `lim.status || 403`.
+ */
 async function checarLimiteSeguro(empresaId, tipo) {
   try {
     return await checarLimite(empresaId, tipo);
   } catch (err) {
-    if (!tabelaInexistente(err)) console.error("[assinatura] erro ao checar limite:", err.message);
-    return { ok: true };
+    if (esquemaAusente(err)) return { ok: true };
+    console.error("[assinatura] erro ao checar limite:", err.message);
+    return { ok: false, status: 503, mensagem: "Não foi possível verificar o limite do plano agora. Tente novamente em instantes." };
+  }
+}
+
+/**
+ * Reconferencia DEPOIS do INSERT: a contagem ja inclui a linha nova, entao passou do limite quando n > limite.
+ * Erro de banco => false (a linha ja existe; quem chama so desfaz com certeza).
+ */
+async function excedeuLimite(empresaId, tipo) {
+  const def = CONTAGENS[tipo];
+  try {
+    const st = await obterStatus(empresaId);
+    const limite = st[def.campo];
+    if (limite == null) return false;
+    const [[{ n }]] = await db.execute(def.sql, [empresaId]);
+    return Number(n) > Number(limite);
+  } catch (err) {
+    if (!esquemaAusente(err)) console.error("[assinatura] erro ao reconferir limite:", err.message);
+    return false;
   }
 }
 
@@ -193,4 +221,4 @@ async function temRecurso(empresaId, nome) {
   }
 }
 
-module.exports = { temRecurso, TRIAL_DIAS, limiteEfetivo, adicionaisVigentes, calcularEstado, diasDeTeste, obterStatus, invalidar, criarTrial, checarLimite, checarLimiteSeguro, tabelaInexistente };
+module.exports = { temRecurso, TRIAL_DIAS, limiteEfetivo, adicionaisVigentes, calcularEstado, diasDeTeste, obterStatus, invalidar, criarTrial, checarLimite, checarLimiteSeguro, excedeuLimite, tabelaInexistente };

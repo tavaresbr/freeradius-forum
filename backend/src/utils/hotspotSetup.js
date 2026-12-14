@@ -1,4 +1,4 @@
-const { RouterOSAPI } = require("node-routeros");
+const { criarConexao: criarConexaoRouterOS } = require("./conexaoRouterOS");
 require("./routerosPatch"); // !empty do RouterOS 7 (ver utils/routerosPatch.js)
 const { lerDoRoteador, paraORoteador } = require("./textoRouterOS"); // a lib fala win1252; o RouterOS guarda UTF-8
 const { calcularRede, validarPool, redesSobrepoem, ipParaInt, intParaIp } = require("./redeHotspot");
@@ -455,7 +455,7 @@ async function configurarBloqueioGerencia({ network, print, write }) {
 async function configurarHotspot(mikrotik, portal, systemDomain, config = {}, empresa = {}, onStep = null, portalHost = null) {
   // Dominio proprio do portal (SaaS): redirect do login.html e walled garden passam a incluir o dominio da empresa.
   const dominiosLiberados = [...new Set([systemDomain, portalHost].filter(Boolean))];
-  const conn = new RouterOSAPI({
+  const conn = criarConexaoRouterOS({
     host: mikrotik.ip,
     user: mikrotik.usuario,
     password: mikrotik.senha,
@@ -1220,7 +1220,7 @@ async function dirPadraoPorArquivos(safePrint) {
  * @param {Function} [criarConexao] - (opcoes) => conexao RouterOS (injetavel nos testes)
  * @returns {Promise<{ok: boolean, mensagem: string}>}
  */
-async function aplicarPadroesHotspot(mikrotik, criarConexao = (opcoes) => new RouterOSAPI(opcoes)) {
+async function aplicarPadroesHotspot(mikrotik, criarConexao = (opcoes) => criarConexaoRouterOS(opcoes)) {
   const conn = criarConexao({
     host: mikrotik.ip,
     user: mikrotik.usuario,

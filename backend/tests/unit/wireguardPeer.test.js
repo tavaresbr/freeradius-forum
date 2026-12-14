@@ -10,7 +10,9 @@ function setup() {
     return { data: {} };
   };
   axios.post = async () => ({ headers: { 'set-cookie': ['c=1; Path=/'] } });
-  const db = criarDb();
+  const db = criarDb((sql) => {
+    if (/COUNT\(\*\) AS n FROM empresa_vpn_peers/.test(sql)) return [[{ n: 0 }]]; // limite de peers por empresa
+  });
   const mod = carregar('src/controllers/wireguardController.js', { db, extras: { [require('node:path').relative(require('node:path').resolve(__dirname, '../..'), require.resolve('axios'))]: axios } });
   return { mod, db, wg };
 }

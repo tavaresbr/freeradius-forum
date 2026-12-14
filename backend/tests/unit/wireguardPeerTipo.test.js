@@ -22,6 +22,7 @@ function setup({ comTipo = true, tipoDoPeer, senhaDoPeer } = {}) {
   };
   axios.post = async () => ({ headers: { 'set-cookie': ['c=1; Path=/'] } });
   const db = criarDb((sql) => {
+    if (/COUNT\(\*\) AS n FROM empresa_vpn_peers/.test(sql)) return [[{ n: 0 }]]; // limite de peers por empresa
     if (/SELECT nome(, tipo)?(, senha_roteador)? FROM empresa_vpn_peers/.test(sql)) return [[{ nome: 'CLIENTE-02', tipo: tipoDoPeer, senha_roteador: senhaDoPeer }]];
     if (/SELECT id FROM empresa_vpn_peers WHERE wg_client_id/.test(sql)) return [[{ id: 1 }]];
   });
