@@ -4,8 +4,11 @@ const path = require("path");
 const { promocaoLimiter } = require("../middleware/rateLimiters");
 const ctrl = require("../controllers/importacaoController");
 const exigeRecurso = require("../middleware/recurso");
+const checkPermissao = require("../middleware/checkPermissao");
 
 const router = express.Router();
+// Importar grava na base: so Administrador (configuracoes). Previa, campos e modelo seguem com o modulo leads.
+const cfg = checkPermissao("configuracoes");
 
 // Planilha so em memoria (nada vai pro disco) e com limite de tamanho
 const upload = multer({
@@ -37,10 +40,10 @@ const comContatos = (req, res, next) =>
 router.get("/campos", ctrl.campos);
 router.get("/modelo.csv", ctrl.modelo);
 router.post("/planilha/preview", comArquivo, ctrl.previewPlanilha);
-router.post("/planilha/importar", comArquivo, ctrl.importarPlanilha);
-router.post("/google/importar", promocaoLimiter, comContatos, ctrl.importarGoogle);
-router.post("/outlook/importar", promocaoLimiter, comContatos, ctrl.importarOutlook);
-router.post("/icloud/importar", promocaoLimiter, comContatos, ctrl.importarIcloud);
-router.post("/whatsapp/importar", exigeRecurso("whatsapp"), promocaoLimiter, ctrl.importarWhatsapp);
+router.post("/planilha/importar", cfg, comArquivo, ctrl.importarPlanilha);
+router.post("/google/importar", cfg, promocaoLimiter, comContatos, ctrl.importarGoogle);
+router.post("/outlook/importar", cfg, promocaoLimiter, comContatos, ctrl.importarOutlook);
+router.post("/icloud/importar", cfg, promocaoLimiter, comContatos, ctrl.importarIcloud);
+router.post("/whatsapp/importar", cfg, exigeRecurso("whatsapp"), promocaoLimiter, ctrl.importarWhatsapp);
 
 module.exports = router;

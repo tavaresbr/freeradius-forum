@@ -1,9 +1,10 @@
 const express = require("express");
+const { promocaoLimiter } = require("../middleware/rateLimiters");
 const router = express.Router();
 const numeros = require("../controllers/whatsappNumerosController");
 const { enviarMensagem, getInstanceStatus, createInstance, getQrCode, deleteInstance, restartInstance, logoutInstance, saveConfig, getConfig, obterConfirmacaoConexao, salvarConfirmacaoConexao, ativarWebhookInstancia, statusWebhookInstancia, listarLogs, limparLogs } = require("../controllers/whatsappController");
 
-router.post("/send", enviarMensagem);
+router.post("/send", promocaoLimiter, enviarMensagem);
 router.get("/instance/status", getInstanceStatus);
 router.post("/instance/create", createInstance);
 router.get("/instance/qrcode", getQrCode);

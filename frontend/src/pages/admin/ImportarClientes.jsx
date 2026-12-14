@@ -448,7 +448,11 @@ export default function ImportarClientes({ embutido = false }) {
           ))}
         </div>
 
-        {origem === "planilha" ? <Planilha token={token} campos={campos} />
+        {!podeExportar ? (
+          <div className="bg-yellow-900/20 border border-yellow-800/50 text-yellow-300 text-sm rounded-lg p-4">
+            Somente um Administrador pode importar contatos para a base de clientes.
+          </div>
+        ) : origem === "planilha" ? <Planilha token={token} campos={campos} />
           : origem === "whatsapp" ? <Whatsapp token={token} empresaSlug={empresaSlug} />
           : origem === "google" ? <Google token={token} />
           : origem === "outlook" ? <Outlook token={token} />

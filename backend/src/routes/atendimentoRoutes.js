@@ -16,6 +16,20 @@ const { sugestaoIaLimiter, atendimentoEnvioLimiter, novaConversaLimiter } = requ
 
 const router = express.Router();
 
+// Guard do modulo `leads` para o mount do server.js. checkPermissao mapeia DELETE para `excluir`, que o
+// Usuario Padrao nao tem; cancelar agendada, apagar etiqueta e apagar resposta rapida sao tarefas de quem
+// edita, entao so essas 3 rotas passam a pedir `editar`. As demais continuam como antes.
+// ATENCAO: so vale se o mount em server.js usar `atendimentoRoutes.permissaoLeads` no lugar de checkPermissao('leads').
+const permLeads = checkPermissao("leads");
+const DELETE_COMO_EDICAO = /^\/(agendadas|etiquetas|respostas-rapidas)\/[^/]+\/?$/;
+router.permissaoLeads = (req, res, next) => {
+  if (req.method === "DELETE" && DELETE_COMO_EDICAO.test(req.path)) {
+    const comoPut = Object.create(req, { method: { value: "PUT" } });
+    return permLeads(comoPut, res, next);
+  }
+  return permLeads(req, res, next);
+};
+
 // /api/atendimento so exige 'leads' (Usuario Padrao tem). Configuracao, envio em massa e dados sensiveis
 // exigem tambem o modulo 'configuracoes' (so Administrador): GET=ver, POST=criar, PUT=editar.
 const cfg = checkPermissao("configuracoes");

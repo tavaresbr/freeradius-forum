@@ -4,7 +4,8 @@ const { criarUsuarioRadius, vincularPlano, listarUsuarios, deletarUsuarioRadius,
 const checkPermissao = require('../middleware/checkPermissao');
 
 // Rotas protegidas
-router.post('/criar-usuario', checkPermissao('radius'), criarUsuarioRadius);
+// Conta sem plano nao tem limite de tempo ate o vincular-plano: so Administrador (configuracoes) cria
+router.post('/criar-usuario', checkPermissao('radius'), checkPermissao('configuracoes'), criarUsuarioRadius);
 router.post('/vincular-plano', checkPermissao('radius'), vincularPlano);
 router.get('/usuarios', checkPermissao('radius'), listarUsuarios);
 router.delete('/usuarios/:username', checkPermissao('radius'), deletarUsuarioRadius);

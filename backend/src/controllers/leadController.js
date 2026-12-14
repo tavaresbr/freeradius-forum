@@ -4,6 +4,7 @@ const { montarLoginUrl } = require("../utils/textoMensagemSegura");
 const db = require("../../db");
 const { resolverUsername, baseDoClienteValida } = require("../utils/usernameRadius");
 const { gerarSenhaRadius } = require("../utils/radiusPassword");
+const { mascararLead, estaMascarado, veDadosCompletos, CAMPOS_ENDERECO_OCULTOS } = require("../utils/mascaraDados");
 const { equipamentoDoCliente, verificarLeadExistente, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, podeReceberCredenciais, usernamePertenceAoLead, bloqueiaReliberacao, MSG_ACESSO_ATIVO, bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, cpfConfirmado } = require("../utils/leadUtils");
 const { notificarLiberacao } = require("../services/whatsappNotify");
 const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
@@ -462,15 +463,18 @@ exports.listarLeads = async (req, res) => {
 
     // Paginacao opcional: sem `limit` = array com no maximo 500 linhas; com `limit` (max 200) = { itens, total, ... }.
     // Nenhuma listagem devolve a base inteira (CPF/RG/endereco): quem precisa de tudo usa a exportacao.
+    // Quem nao e Administrador recebe CPF/CNPJ/RG/nascimento mascarados e sem endereco detalhado.
+    const completo = await veDadosCompletos(req);
+    const saida = (rows) => (completo ? rows : rows.map(mascararLead));
     const limit = Math.min(parseInt(req.query.limit, 10) || 0, 200);
     if (limit <= 0) {
       const [rows] = await db.query(`${query} LIMIT 500`, params);
-      return res.json(rows);
+      return res.json(saida(rows));
     }
     const pagina = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const [itens] = await db.query(`${query} LIMIT ? OFFSET ?`, [...params, limit, (pagina - 1) * limit]);
     const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM leads WHERE ${where}`, params);
-    res.json({ itens, total: Number(total), pagina, limite: limit });
+    res.json({ itens: saida(itens), total: Number(total), pagina, limite: limit });
   } catch (err) {
     console.error("Erro ao listar leads:", err);
     res.status(500).json({ message: "Erro ao listar leads" });
@@ -549,7 +553,13 @@ async function podeDesfazerOptout(req) {
 exports.atualizarLead = async (req, res) => {
   try {
     const { id } = req.params;
-    const { dados, erro } = sanitizarCadastro(req.body || {});
+    // A edicao nunca grava valor mascarado: campo sensivel com `*` e' ignorado (mantem o gravado) e
+    // quem nao e Administrador nao edita o endereco detalhado (nao o recebe na lista).
+    const corpo = { ...(req.body || {}) };
+    const completo = await veDadosCompletos(req);
+    for (const k of ["cpf", "cnpj", "rg", "data_nascimento"]) if (estaMascarado(corpo[k])) delete corpo[k];
+    if (!completo) for (const k of CAMPOS_ENDERECO_OCULTOS) delete corpo[k];
+    const { dados, erro } = sanitizarCadastro(corpo);
     if (erro) return res.status(400).json({ message: erro });
 
     const chaves = Object.keys(dados);

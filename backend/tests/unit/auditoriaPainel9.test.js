@@ -224,5 +224,5 @@ test('mikrotikRoutes: dominio do walled garden/URLs prefere SYSTEM_DOMAIN, nunca
 // ---------------------------------------------------------------- 8. importacao WhatsApp
 test('importacao do WhatsApp exige o recurso whatsapp', () => {
   const s = ler('src/routes/importacaoRoutes.js');
-  assert.match(s, /router\.post\("\/whatsapp\/importar", exigeRecurso\("whatsapp"\)/);
+  assert.match(s, /router\.post\("\/whatsapp\/importar", cfg, exigeRecurso\("whatsapp"\)/);
 });

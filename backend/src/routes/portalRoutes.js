@@ -1,5 +1,6 @@
 const express = require("express");
 const exigeRecurso = require("../middleware/recurso");
+const { promocaoLimiter } = require("../middleware/rateLimiters");
 const router = express.Router();
 const ctrl = require("../controllers/portalController");
 const db = require("../../db");
@@ -60,6 +61,6 @@ router.get("/:id/preview", ctrl.previewPortal);
 router.post("/:id/logo", portalDaEmpresa, upload.single('logo'), assinaturaImagem, copyToPublic, ctrl.uploadLogo);
 router.put("/:portalId/campanha", ctrl.vincularCampanha);
 router.post("/:id/whatsapp-preview", exigeRecurso("whatsapp"), ctrl.whatsappPreview);
-router.post("/:id/whatsapp-teste", exigeRecurso("whatsapp"), ctrl.whatsappTeste);
+router.post("/:id/whatsapp-teste", exigeRecurso("whatsapp"), promocaoLimiter, ctrl.whatsappTeste);
 
 module.exports = router;

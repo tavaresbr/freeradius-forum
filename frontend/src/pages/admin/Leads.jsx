@@ -69,11 +69,14 @@ const isoParaBr = (d) => {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
 };
 
+// Quem nao e Administrador recebe CPF/CNPJ/RG/nascimento mascarados (com `*`): so leitura, o servidor ignora na gravacao
+const mascarado = (v) => typeof v === "string" && v.includes("*");
+
 const deLead = (l) => {
   const f = { ...FORM_VAZIO };
   Object.keys(FORM_VAZIO).forEach((k) => { if (l[k] != null) f[k] = l[k]; });
-  f.data_nascimento = isoParaBr(l.data_nascimento);
-  f.cpf = l.cpf ? mascaraCPF(l.cpf) : "";
+  f.data_nascimento = mascarado(l.data_nascimento) ? l.data_nascimento : isoParaBr(l.data_nascimento);
+  f.cpf = mascarado(l.cpf) ? l.cpf : (l.cpf ? mascaraCPF(l.cpf) : "");
   return f;
 };
 
@@ -103,6 +106,8 @@ export default function Leads({ embutido = false }) {
   const reqRef = useRef(0);
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState(null);
+  // CEP/logradouro/numero/complemento nao vem na lista para quem nao e Administrador: nao edita cadastro existente
+  const enderecoTravado = !podeExportar && editId !== null;
   const [aba, setAba] = useState("dados");
   const [form, setForm] = useState(FORM_VAZIO);
   const [erro, setErro] = useState("");
@@ -327,12 +332,12 @@ export default function Leads({ embutido = false }) {
     const pj = form.tipo_pessoa === "PJ";
     if (!form.nome.trim()) return "Informe o nome";
     if (pj) {
-      if (form.cnpj.replace(/\D/g, "").length !== 14) return "Informe um CNPJ válido (14 dígitos)";
-    } else if (!validarCPF(form.cpf)) {
+      if (!mascarado(form.cnpj) && form.cnpj.replace(/\D/g, "").length !== 14) return "Informe um CNPJ válido (14 dígitos)";
+    } else if (!mascarado(form.cpf) && !validarCPF(form.cpf)) {
       return "Informe um CPF válido";
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return "Informe um e-mail válido";
-    if (!dataNascimentoValida(form.data_nascimento)) return "Informe a data de nascimento (DD/MM/AAAA)";
+    if (!mascarado(form.data_nascimento) && !dataNascimentoValida(form.data_nascimento)) return "Informe a data de nascimento (DD/MM/AAAA)";
     const tel = form.telefone.replace(/\D/g, "");
     if (tel.length < 10 || tel.length > 11) return "Informe o telefone com DDD";
     return "";
@@ -410,7 +415,7 @@ export default function Leads({ embutido = false }) {
     });
   };
 
-  const doc = (l) => (l.cpf ? mascaraCPF(l.cpf) : l.cnpj || "-");
+  const doc = (l) => (l.cpf ? (mascarado(l.cpf) ? l.cpf : mascaraCPF(l.cpf)) : l.cnpj || "-");
 
   return (
     <Moldura embutido={embutido}>
@@ -768,7 +773,7 @@ export default function Leads({ embutido = false }) {
                         <input type="text" value={form.razao_social} onChange={set("razao_social")} className={`${inputCls} dado-sensivel`} />
                       </Campo>
                       <Campo label="CNPJ *">
-                        <input type="text" value={form.cnpj} onChange={set("cnpj")} className={`${inputCls} dado-sensivel`} />
+                        <input type="text" value={form.cnpj} onChange={set("cnpj")} readOnly={mascarado(form.cnpj)} className={`${inputCls} dado-sensivel`} />
                       </Campo>
                     </>
                   )}
@@ -777,19 +782,21 @@ export default function Leads({ embutido = false }) {
                       type="text"
                       inputMode="numeric"
                       value={form.cpf}
+                      readOnly={mascarado(form.cpf)}
                       onChange={(e) => setForm((f) => ({ ...f, cpf: mascaraCPF(e.target.value) }))}
                       placeholder="000.000.000-00"
                       className={`${inputCls} dado-sensivel`}
                     />
                   </Campo>
                   <Campo label="RG">
-                    <input type="text" value={form.rg} onChange={set("rg")} className={`${inputCls} dado-sensivel`} />
+                    <input type="text" value={form.rg} onChange={set("rg")} readOnly={mascarado(form.rg)} className={`${inputCls} dado-sensivel`} />
                   </Campo>
                   <Campo label="Data de nascimento *">
                     <input
                       type="text"
                       inputMode="numeric"
                       value={form.data_nascimento}
+                      readOnly={mascarado(form.data_nascimento)}
                       onChange={(e) => setForm((f) => ({ ...f, data_nascimento: mascaraData(e.target.value) }))}
                       placeholder="DD/MM/AAAA"
                       className={`${inputCls} dado-sensivel`}
@@ -814,17 +821,17 @@ export default function Leads({ embutido = false }) {
               {aba === "endereco" && (
                 <div className="grid grid-cols-1 sm:grid-cols-6 gap-4">
                   <Campo label="CEP" className="sm:col-span-2">
-                    <input type="text" inputMode="numeric" value={form.cep} onChange={onCepChange} placeholder="00000-000" className={`${inputCls} dado-sensivel`} />
+                    <input type="text" inputMode="numeric" value={form.cep} onChange={onCepChange} readOnly={enderecoTravado} placeholder="00000-000" className={`${inputCls} dado-sensivel`} />
                     {cepMsg && <p className="text-xs text-gray-400 mt-1">{cepMsg}</p>}
                   </Campo>
                   <Campo label="Logradouro" className="sm:col-span-4">
-                    <input type="text" value={form.logradouro} onChange={set("logradouro")} className={`${inputCls} dado-sensivel`} />
+                    <input type="text" value={form.logradouro} onChange={set("logradouro")} readOnly={enderecoTravado} className={`${inputCls} dado-sensivel`} />
                   </Campo>
                   <Campo label="Número" className="sm:col-span-2">
-                    <input type="text" ref={numeroRef} value={form.numero} onChange={set("numero")} className={`${inputCls} dado-sensivel`} />
+                    <input type="text" ref={numeroRef} value={form.numero} onChange={set("numero")} readOnly={enderecoTravado} className={`${inputCls} dado-sensivel`} />
                   </Campo>
                   <Campo label="Complemento" className="sm:col-span-4">
-                    <input type="text" value={form.complemento} onChange={set("complemento")} className={`${inputCls} dado-sensivel`} />
+                    <input type="text" value={form.complemento} onChange={set("complemento")} readOnly={enderecoTravado} className={`${inputCls} dado-sensivel`} />
                   </Campo>
                   <Campo label="Bairro" className="sm:col-span-3">
                     <input type="text" value={form.bairro} onChange={set("bairro")} className={`${inputCls} dado-sensivel`} />

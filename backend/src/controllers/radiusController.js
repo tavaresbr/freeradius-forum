@@ -25,18 +25,20 @@ async function criarUsuarioRadius(req, res) {
     if (typeof username !== 'string' || temPrefixo(username)) {
       return res.status(400).json({ error: 'Username inválido: não pode começar com "e<número>_"' });
     }
-    // Credencial sem dono registrado (antiga/de outra origem): nao sobrescreve
-    if (!existente) {
-      const [[orfao]] = await db.query('SELECT 1 FROM radcheck WHERE username = ? LIMIT 1', [username]);
-      if (orfao) return res.status(400).json({ error: 'Username já em uso' });
+    // Conta ja existente (da empresa ou sem dono registrado): nunca sobrescreve senha nem franquia
+    if (existente) {
+      return res.status(409).json({ error: 'Este usuário já existe. Exclua-o antes de criar de novo.' });
     }
+    const [[orfao]] = await db.query('SELECT 1 FROM radcheck WHERE username = ? LIMIT 1', [username]);
+    if (orfao) return res.status(409).json({ error: 'Username já em uso' });
 
-    // Limpa entradas antigas do mesmo username
-    await db.query('DELETE FROM radcheck WHERE username = ?', [username]);
-
+    // So Administrador chega aqui (rota exige `configuracoes`): a conta nasce sem plano e sem limite de
+    // tempo ate o vincular-plano, entao ja sai com sessao unica.
     await db.query(
-      'INSERT INTO radcheck (username, attribute, op, value) VALUES (?, "Cleartext-Password", ":=", ?)',
-      [username, password]
+      `INSERT INTO radcheck (username, attribute, op, value) VALUES
+       (?, 'Cleartext-Password', ':=', ?),
+       (?, 'Simultaneous-Use', ':=', '1')`,
+      [username, password, username]
     );
 
     // Registrar na radius_users com empresa_id

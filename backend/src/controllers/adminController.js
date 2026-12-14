@@ -105,7 +105,10 @@ const criarAdmin = async (req, res) => {
     return res.status(403).json({ message: "Apenas o dono da empresa pode criar um Administrador" });
   }
 
+  const MSG_EMAIL_EM_USO = "Este e-mail já está em uso por outro usuário.";
   try {
+    const [[jaExiste]] = await db.execute("SELECT id FROM admins WHERE email = ?", [email]);
+    if (jaExiste) return res.status(409).json({ message: MSG_EMAIL_EM_USO });
     const hash = await bcrypt.hash(senha, 10);
     // Checar o limite + inserir sob trava (e reconferir depois): pedidos simultaneos nao furam o plano.
     const r = await criarComLimite(req.empresa_id, "admins", {
@@ -119,6 +122,7 @@ const criarAdmin = async (req, res) => {
     await atribuirPerfil(db, r.resultado, perfil);
     res.status(201).json({ message: "Administrador criado com sucesso" });
   } catch (err) {
+    if (err && err.code === "ER_DUP_ENTRY") return res.status(409).json({ message: MSG_EMAIL_EM_USO });
     console.error("Erro ao criar admin:", err);
     res.status(500).json({ message: "Erro interno ao criar administrador" });
   }
