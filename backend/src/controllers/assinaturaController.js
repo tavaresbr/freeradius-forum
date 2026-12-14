@@ -249,7 +249,9 @@ exports.pagarCartao = async (req, res) => {
     try { bin = await lookupBin(cardDigits.slice(0, 6), valor, cfg.public_key); }
     catch (e) {
       await db.execute("UPDATE assinatura_cobrancas SET status = 'recusada' WHERE id = ?", [cobrancaId]);
-      return res.status(400).json({ message: e.message });
+      console.warn("[assinatura] BIN lookup falhou:", e.message);
+      // Mensagem propria do lookupBin (bandeira nao suportada...) pode ir ao cliente; erro de rede/MP nao.
+      return res.status(400).json({ message: e.isAxiosError ? "Não foi possível validar o cartão. Tente novamente." : e.message });
     }
 
     const tokenResp = await axios.post(
@@ -433,6 +435,8 @@ exports.webhook = async (req, res) => {
   try {
     const dataId = String(req.body?.data?.id || req.query?.["data.id"] || req.query?.id || "");
     if (!dataId) return res.sendStatus(200);
+    // O id entra na URL do Mercado Pago: so digitos (nada de ../ ou query forjada)
+    if (!/^\d{1,20}$/.test(dataId)) return res.sendStatus(200);
 
     const cfg = await getPlataformaMp();
     if (!cfg?.access_token) return res.sendStatus(200);
@@ -604,7 +608,7 @@ exports.criarPlano = async (req, res) => {
     res.status(201).json({ id: r.insertId, aviso, aplicados });
   } catch (err) {
     console.error("[assinatura] criarPlano:", err.message);
-    res.status(500).json({ message: `Erro ao salvar plano: ${err.message}` });
+    res.status(500).json({ message: "Erro ao salvar plano." });
   }
 };
 
@@ -637,7 +641,7 @@ exports.atualizarPlano = async (req, res) => {
     res.json({ message: "Plano atualizado", aviso, aplicados });
   } catch (err) {
     console.error("[assinatura] atualizarPlano:", err.message);
-    res.status(500).json({ message: `Erro ao salvar plano: ${err.message}` });
+    res.status(500).json({ message: "Erro ao salvar plano." });
   }
 };
 

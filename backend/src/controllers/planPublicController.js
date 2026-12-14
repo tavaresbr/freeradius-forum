@@ -5,6 +5,11 @@ const db = require("../../db");
 // Lista unica em utils/leadUtils (a mesma regra barra a compra direta em pagamentoController).
 const { NOMES_PLANOS_INTERNOS: NOMES_INTERNOS } = require("../utils/leadUtils");
 
+// Campos que o portal usa (lista explicita: nada de address_pool, shared_users, mikrotik_id etc.).
+const CAMPOS_PUBLICOS = ["id", "empresa_id", "nome", "descricao", "valor", "duracao_minutos", "velocidade_down", "velocidade_up", "ativo"];
+const COLUNAS_LISTA = CAMPOS_PUBLICOS.join(", ");
+const COLUNAS_DETALHE = CAMPOS_PUBLICOS.map((c) => `p.${c}`).join(", ");
+
 const idInteiro = (v) => (/^\d{1,10}$/.test(String(v ?? "")) ? parseInt(v, 10) : null);
 
 // Lista planos públicos - exige mikrotik_id ou empresa_id (resolve uma empresa existente)
@@ -13,7 +18,7 @@ exports.listarPlanosPublicos = async (req, res) => {
     const mikrotikId = idInteiro(req.query.mikrotik_id);
     const empresaIdQuery = idInteiro(req.query.empresa_id);
 
-    let query = "SELECT * FROM planos WHERE ativo = 1 AND LOWER(nome) NOT IN (?, ?)";
+    let query = `SELECT ${COLUNAS_LISTA} FROM planos WHERE ativo = 1 AND LOWER(nome) NOT IN (?, ?)`;
     const params = [...NOMES_INTERNOS];
 
     if (mikrotikId) {
@@ -54,11 +59,11 @@ exports.buscarPlanoPublicoPorId = async (req, res) => {
     // JOIN com portal: prioriza portal_id explicito da query.
     // Fallback: mikrotiks.portal_id (caminho legado, sem redirect).
     const sql = portalIdQuery
-      ? `SELECT p.*, po.configuracoes AS _portal_config
+      ? `SELECT ${COLUNAS_DETALHE}, po.configuracoes AS _portal_config
            FROM planos p
            LEFT JOIN portais po ON po.id = ? AND po.empresa_id = p.empresa_id
           WHERE p.id = ? AND p.ativo = 1 AND LOWER(p.nome) NOT IN (?, ?)`
-      : `SELECT p.*, po.configuracoes AS _portal_config
+      : `SELECT ${COLUNAS_DETALHE}, po.configuracoes AS _portal_config
            FROM planos p
            LEFT JOIN mikrotiks m ON m.id = p.mikrotik_id
            LEFT JOIN portais po ON po.id = m.portal_id
