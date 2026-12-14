@@ -64,6 +64,42 @@ test('resolverCupom: inexistente, outro plano, esgotado, CPF que ja usou, plano 
   assert.deepStrictEqual((await resolver({ codigo: "' OR 1=1 --" })).r, { ok: false });
 });
 
+test('resolverCupom: exige CPF valido (direto ou pelo cliente_id da empresa) e confere o reuso tambem pelo MAC', async () => {
+  limparSrc();
+  let lead = [];
+  let reuso = null;
+  const db = criarDb(async (sql, params) => {
+    if (/INFORMATION_SCHEMA/.test(sql)) return [[{ n: 1 }]];
+    if (/FROM cupons/.test(sql)) return [[CUPOM]];
+    if (/FROM leads WHERE id = \? AND empresa_id = \?/.test(sql)) return [lead];
+    if (/FROM pagamentos WHERE empresa_id = \? AND cupom_id/.test(sql)) { reuso = { sql, params }; return [[]]; }
+  });
+  const mod = carregar('src/utils/cupons.js', { db });
+  const base = { empresaId: 5, plano: PLANO, codigo: 'OLA10' };
+  // sem CPF, CPF invalido ou cliente_id sem CPF: recusa igual, sem sequer consultar o reuso
+  assert.deepStrictEqual(await mod.resolverCupom(base), { ok: false });
+  assert.deepStrictEqual(await mod.resolverCupom({ ...base, cpf: '111.111.111-11' }), { ok: false });
+  assert.deepStrictEqual(await mod.resolverCupom({ ...base, clienteId: 7 }), { ok: false });
+  assert.strictEqual(reuso, null);
+  // CPF vindo do cadastro (cliente_id), sempre consultado com empresa_id
+  lead = [{ cpf: '529.982.247-25' }];
+  assert.strictEqual((await mod.resolverCupom({ ...base, clienteId: 7 })).ok, true);
+  const q = db.calls.find((c) => /FROM leads WHERE id/.test(c.sql));
+  assert.deepStrictEqual(q.params, [7, 5]);
+  // MAC informado entra na checagem de reuso
+  await mod.resolverCupom({ ...base, cpf: '52998224725', mac: 'AA:BB:CC:DD:EE:FF' });
+  assert.match(reuso.sql, /mac/);
+  assert.deepStrictEqual(reuso.params, [5, 3, '52998224725', 'aabbccddeeff']);
+  // outro CPF, mesmo aparelho que ja usou o cupom: recusa
+  const db2 = criarDb(async (sql) => {
+    if (/INFORMATION_SCHEMA/.test(sql)) return [[{ n: 1 }]];
+    if (/FROM cupons/.test(sql)) return [[CUPOM]];
+    if (/FROM pagamentos WHERE empresa_id = \? AND cupom_id/.test(sql)) return [[{ id: 1 }]];
+  });
+  const mod2 = carregar('src/utils/cupons.js', { db: db2 });
+  assert.deepStrictEqual(await mod2.resolverCupom({ ...base, cpf: '52998224725', mac: 'aa:bb:cc:dd:ee:ff' }), { ok: false });
+});
+
 test('registrarUsoCupom: conta 1 vez por pagamento (idempotente) e ignora pagamento sem cupom', async () => {
   limparSrc();
   let ins = 1;
@@ -196,7 +232,7 @@ test('publico: validar so devolve valores (nada gravado) e responde igual para q
   });
   const ctrl = carregar('src/controllers/cuponsController.js', { db });
   let res = criarRes();
-  await ctrl.validarPublico(criarReq({ body: { plano_id: 9, codigo: 'ola10' } }), res);
+  await ctrl.validarPublico(criarReq({ body: { plano_id: 9, codigo: 'ola10', cpf: '529.982.247-25' } }), res);
   assert.deepStrictEqual(res.body, { valor_original: 1000, desconto: 100, valor_final: 900 });
   assert.ok(!db.calls.some((c) => /^(INSERT|UPDATE|DELETE)/.test(c.sql)));
   cupom = null; res = criarRes();

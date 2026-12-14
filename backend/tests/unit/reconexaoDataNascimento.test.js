@@ -14,7 +14,7 @@ const CPF = '529.982.247-25';
 const PLANO = { id: 9, duracao_minutos: 5, velocidade_down: 2, velocidade_up: 1, mikrotik_id: 3, shared_users: 1, end_hotspot: 'hs.local' };
 
 // dob: { total, iguais } devolvido pelo COUNT; saldo: true => radcheck com Max-All-Session sobrando
-function montarDb({ existing, dob = { total: 0, iguais: 0 }, saldo = false, senhaSalva = 'senhaReal9', confirmado = true, dispositivoUsou = false, planoDoAcesso = null, empresaDoAcesso = null } = {}) {
+function montarDb({ existing, dob = { total: 0, iguais: 0 }, saldo = false, senhaSalva = 'senhaReal9', confirmado = true, dispositivoUsou = false, planoDoAcesso = null, empresaDoAcesso = null, radcheckErro = false } = {}) {
   return criarDb(async (sql) => {
     // este aparelho (MAC) ja conectou com o username? / qual plano e' o acesso ativo (LGPD/Lead = gratis)
     if (/FROM radacct WHERE username = \? AND LOWER/.test(sql)) return [dispositivoUsou ? [{ 1: 1 }] : []];
@@ -26,8 +26,10 @@ function montarDb({ existing, dob = { total: 0, iguais: 0 }, saldo = false, senh
     if (/FROM mikrotiks WHERE empresa_id/.test(sql)) return [[{ id: 3, end_hotspot: 'hs.local', ip: '10.0.0.1' }]];
     if (/FROM planos/.test(sql)) return [[PLANO]];
     if (/COUNT\(\*\) AS total/.test(sql)) return [[dob]];
+    if (/SELECT cpf FROM leads WHERE id/.test(sql)) return [existing ? [{ cpf: existing.cpf }] : []];
     if (/FROM leads WHERE REPLACE/.test(sql)) return [existing ? [existing] : []];
     if (/SELECT attribute, value FROM radcheck/.test(sql)) {
+      if (radcheckErro) throw new Error('db fora');
       return [saldo ? [
         { attribute: 'Cleartext-Password', value: senhaSalva },
         { attribute: 'Max-All-Session', value: '300' },
@@ -379,14 +381,40 @@ test('lgpdLogin: CPF grilado (sem pagamento): o dono de verdade NAO e trancado; 
   assert.ok(houve(db, /INSERT INTO radcheck/), 'e recebe acesso novo');
 });
 
-test('lgpdLogin: reivindicar NAO entrega credenciais existentes: com acesso ativo => 409 e RADIUS intacto', async () => {
+test('lgpdLogin: CPF sem pagamento com acesso ATIVO pago/admin => NAO reivindica: 403, nada alterado, RADIUS intacto', async () => {
   const db = montarDb({ existing: EXISTING, dob: { total: 1, iguais: 0 }, saldo: true, senhaSalva: 'senhaReal9', confirmado: false });
   const ctrl = carregarCtrl('src/controllers/lgpdController.js', db);
   const res = criarRes(); const un = silencia();
   try { await ctrl.lgpdLogin(criarReq({ body: corpoLgpd({ data_nascimento: '01/02/1990' }), ip: '7.7.7.7' }), res); } finally { un(); }
-  assert.strictEqual(res.statusCode, 409);
+  assert.strictEqual(res.statusCode, 403);
+  assert.strictEqual(res.body.requer_data_nascimento, true);
   assert.ok(!JSON.stringify(res.body).includes('senhaReal9'));
+  assert.ok(!dataDoUpdate(db), 'data nao trocada');
+  assert.ok(!houve(db, /UPDATE leads SET nome/), 'contato/MAC do titular intactos');
   assert.ok(!houve(db, /DELETE FROM (radcheck|radreply|radusergroup)/));
+});
+
+test('lgpdLogin: CPF sem pagamento com acesso ativo GRATIS (LGPD) ainda e reivindicavel, e o contato antigo e SUBSTITUIDO', async () => {
+  const db = montarDb({ existing: EXISTING, dob: { total: 1, iguais: 0 }, saldo: true, confirmado: false, planoDoAcesso: 'LGPD' });
+  const ctrl = carregarCtrl('src/controllers/lgpdController.js', db);
+  const res = criarRes(); const un = silencia();
+  try { await ctrl.lgpdLogin(criarReq({ body: corpoLgpd({ data_nascimento: '01/02/1990', nome: '', email: '', telefone: '' }), ip: '7.7.7.7' }), res); } finally { un(); }
+  assert.notStrictEqual(res.statusCode, 403);
+  assert.ok(dataDoUpdate(db));
+  const upd = db.calls.find((c) => /UPDATE leads SET nome/.test(c.sql));
+  assert.ok(!/COALESCE\(\?, (nome|email|telefone)\)/.test(upd.sql), 'reivindicacao substitui, nao preserva o contato anterior');
+  assert.deepStrictEqual(upd.params.slice(0, 3), [null, null, null], 'sem nome/e-mail/telefone novos => NULL (nunca os do titular anterior)');
+  assert.ok(houve(db, /SET nome = NULL, email = NULL, telefone = NULL/), 'duplicatas do mesmo CPF tambem perdem o contato anterior');
+});
+
+test('conferirDataNascimento: erro de banco ao checar o acesso ativo => lado seguro (divergente, nao reivindica)', async () => {
+  limparCache();
+  const db = montarDb({ dob: { total: 1, iguais: 0 }, confirmado: false, radcheckErro: true });
+  const m = carregar('src/utils/leadUtils.js', { db });
+  const un = silencia(); let r;
+  try { r = await m.conferirDataNascimento(CPF, 5, '01/02/1990', { mac: 'aa:bb:cc:dd:ee:01', ip: '5.5.5.5' }); } finally { un(); }
+  assert.strictEqual(r, 'divergente');
+  assert.ok(!dataDoUpdate(db));
 });
 
 test('lgpdLogin: CPF sem pagamento mas SEM data informada => 403 (so reivindica quem informa uma data)', async () => {
@@ -398,15 +426,26 @@ test('lgpdLogin: CPF sem pagamento mas SEM data informada => 403 (so reivindica 
   assert.ok(!dataDoUpdate(db));
 });
 
-test('cadastroCliente: CPF sem pagamento + data diferente => reivindica, sem credenciais nem dados do cadastro anterior', async () => {
+test('cadastroCliente: CPF sem pagamento + data diferente + acesso ATIVO pago => 403, nada muda (nao reivindica)', async () => {
   const db = montarDb({ existing: EXISTING, dob: { total: 1, iguais: 0 }, saldo: true, senhaSalva: 'senhaReal9', confirmado: false });
+  const ctrl = carregarCtrl('src/controllers/leadController.js', db);
+  const res = criarRes(); const un = silencia();
+  try { await ctrl.cadastroCliente(criarReq({ body: corpoCliente({ data_nascimento: '01/02/1990' }), ip: '7.7.7.7' }), res); } finally { un(); }
+  assert.strictEqual(res.statusCode, 403);
+  assert.ok(!JSON.stringify(res.body).includes('senhaReal9') && !JSON.stringify(res.body).includes('Titular'));
+  assert.ok(!dataDoUpdate(db));
+  assert.ok(!houve(db, /UPDATE leads SET nome/));
+});
+
+test('cadastroCliente: CPF sem pagamento + data diferente (sem acesso protegido) => reivindica, sem credenciais nem dados do cadastro anterior', async () => {
+  const db = montarDb({ existing: EXISTING, dob: { total: 1, iguais: 0 }, saldo: false, confirmado: false });
   const ctrl = carregarCtrl('src/controllers/leadController.js', db);
   const res = criarRes(); const un = silencia();
   try { await ctrl.cadastroCliente(criarReq({ body: corpoCliente({ data_nascimento: '01/02/1990' }), ip: '7.7.7.7' }), res); } finally { un(); }
   assert.notStrictEqual(res.statusCode, 403);
   assert.strictEqual(res.body.planoAtivo, false);
   assert.strictEqual(res.body.nome, 'Outra Pessoa');
-  assert.ok(!JSON.stringify(res.body).includes('senhaReal9') && !JSON.stringify(res.body).includes('Titular'));
+  assert.ok(!JSON.stringify(res.body).includes('Titular'));
   const upd = db.calls.find((c) => /UPDATE leads SET nome/.test(c.sql));
   assert.ok(upd.params.includes('11999990000'), 'o telefone do cadastro passa a ser o de quem vai pagar (WhatsApp vai pra ele)');
   assert.ok(dataDoUpdate(db));
@@ -713,4 +752,35 @@ test('lgpdCadastro: CPF existente SEM data (legado, nao reivindicavel) so regist
   const upd = db.calls.find((c) => /UPDATE leads SET/.test(c.sql) && /lgpd_aceite/.test(c.sql));
   assert.ok(upd, 'registrou o aceite');
   assert.ok(!upd.params.includes('11999990000'), 'telefone de quem nao se provou nao entra');
+});
+
+test('cadastroCliente: lead NOVO grava a data de nascimento logo apos o INSERT (so se estiver NULL)', async () => {
+  const db = criarDb(async (sql) => {
+    if (/FROM mikrotiks WHERE id/.test(sql)) return [[{ empresa_id: 5 }]];
+    if (/INSERT INTO leads/.test(sql)) return [{ insertId: 91 }];
+    return undefined; // nenhum lead existente
+  });
+  const ctrl = carregarCtrl('src/controllers/leadController.js', db);
+  const res = criarRes(); const un = silencia();
+  try { await ctrl.cadastroCliente(criarReq({ body: corpoCliente({ data_nascimento: '01/02/1990' }), ip: '7.7.7.7' }), res); } finally { un(); }
+  assert.strictEqual(res.body.id, 91);
+  assert.strictEqual(res.body.existente, false);
+  const idxIns = db.calls.findIndex((c) => /INSERT INTO leads/.test(c.sql));
+  const idxData = db.calls.findIndex((c) => /UPDATE leads SET data_nascimento/.test(c.sql));
+  assert.ok(idxData > idxIns, 'a data e gravada depois do INSERT');
+  const upd = db.calls[idxData];
+  assert.match(upd.sql, /data_nascimento IS NULL/);
+  assert.deepStrictEqual(upd.params.slice(0, 3), ['1990-02-01', '52998224725', 5]);
+});
+
+test('podeReivindicar/bloqueiaPagamentoAlheio: regras novas do aparelho do titular', async () => {
+  limparCache();
+  const MAC = 'aa:bb:cc:dd:ee:ff';
+  const mk = (o) => carregar('src/utils/leadUtils.js', { db: montarDb({ existing: null, saldo: true, ...o }) });
+  // acesso ativo pago + CPF nao confirmado: acessoAtivoProtegido
+  assert.strictEqual(await mk({ confirmado: false }).acessoAtivoProtegido('52998224725', 5), true);
+  // acesso ativo gratis nao protege
+  assert.strictEqual(await mk({ confirmado: false, planoDoAcesso: 'Lead' }).acessoAtivoProtegido('52998224725', 5), false);
+  // sem acesso ativo nao protege
+  assert.strictEqual(await mk({ saldo: false }).acessoAtivoProtegido('52998224725', 5), false);
 });

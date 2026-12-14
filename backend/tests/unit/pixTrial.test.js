@@ -10,7 +10,7 @@ const silencia = () => { const l = console.log, w = console.warn, e = console.er
 const PAG = { id: 4, mac: 'aa:bb:cc:dd:ee:ff', ip: '10.0.0.5', cpf: '529.982.247-25', cliente_id: 77, portal_id: 2, plano_id: 9, empresa_id: 5, status: 'aguardando', trial_liberado_em: null,
   mikrotik_id: 3, plano_nome: 'Plano 1h', portal_config: JSON.stringify({ pix_trial_enabled: true, pix_trial_duracao_minutos: 5 }) };
 
-function montar({ sessaoResp = {}, pagExtra = {}, trials = [] } = {}) {
+function montar({ sessaoResp = {}, pagExtra = {}, trials = [], saldo = false, saldoErro = false } = {}) {
   const estado = { acesso: 0, tratar: [] };
   const db = criarDb(async (sql, p) => {
     if (/FROM pagamentos p LEFT JOIN planos/.test(sql)) {
@@ -18,6 +18,11 @@ function montar({ sessaoResp = {}, pagExtra = {}, trials = [] } = {}) {
       return [[(p[0] === 4 && p[1] === '999' && String(p[2]).toLowerCase() === PAG.mac) ? { ...PAG, ...pagExtra } : undefined]];
     }
     if (/trial_liberado_em IS NOT NULL/.test(sql)) { estado.paramsTrials = p; return [trials]; }
+    if (/SELECT attribute, value FROM radcheck/.test(sql)) {
+      if (saldoErro) throw new Error('db fora');
+      return [saldo ? [{ attribute: 'Cleartext-Password', value: 'senhaPaga' }, { attribute: 'Max-All-Session', value: '3600' }] : []];
+    }
+    if (/COALESCE\(SUM/.test(sql)) return [[{ usado: 600 }]];
     return undefined;
   });
   for (const k of Object.keys(require.cache)) if (k.startsWith(path.join(ROOT, 'src'))) delete require.cache[k];
@@ -70,6 +75,27 @@ test('pix-trial: CPF conectado em OUTRO aparelho => requer_desconexao, sem tocar
   assert.strictEqual(res.body.requer_desconexao, true);
   assert.strictEqual(res.body.username, 'e5_52998224725');
   assert.ok(!res.body.password, 'nenhuma senha antes de o titular decidir');
+  assert.strictEqual(estado.acesso, 0);
+  assert.ok(!gravouTrial(db));
+});
+
+test('pix-trial: CPF com saldo ativo => ja_tem_acesso, NADA regravado (radcheck, trial_liberado_em), sem credenciais', async () => {
+  const { mod, db, estado } = montar({ saldo: true });
+  const res = await chamar(mod, BOM);
+  assert.strictEqual(res.statusCode, 200);
+  assert.strictEqual(res.body.ok, false);
+  assert.strictEqual(res.body.ja_tem_acesso, true);
+  assert.ok(!res.body.password && !res.body.username && !res.body.gateway);
+  assert.strictEqual(estado.acesso, 0, 'gerarAcessoTemporario (que apaga radcheck/radreply) nao roda');
+  assert.ok(!gravouTrial(db), 'nao gasta o limite de trials');
+  assert.deepStrictEqual(estado.tratar, [], 'nem chega a olhar sessao aberta');
+  assert.ok(!db.calls.some((c) => /^(DELETE|INSERT|UPDATE)/.test(c.sql)));
+});
+
+test('pix-trial: erro de banco ao conferir o saldo => 503 e o trial NAO e liberado', async () => {
+  const { mod, db, estado } = montar({ saldoErro: true });
+  const res = await chamar(mod, BOM);
+  assert.strictEqual(res.statusCode, 503);
   assert.strictEqual(estado.acesso, 0);
   assert.ok(!gravouTrial(db));
 });

@@ -350,8 +350,8 @@ exports.resgatar = async (req, res) => {
         [empresaId, username, plano.id, mtk.id]
       );
 
-      const extraSessao = await tratarSessaoAtiva({ username, mac, empresaId });
-      const gatewayInfo = await montarGatewayInfo({ mikrotik_id: mtk.id, empresa_id: empresaId, mac, username, duracaoSegundos: tempoSegundos });
+      extraSessao = await tratarSessaoAtiva({ username, mac, empresaId });
+      gatewayInfo = await montarGatewayInfo({ mikrotik_id: mtk.id, empresa_id: empresaId, mac, username, duracaoSegundos: tempoSegundos });
     } catch (errLiberar) {
       // Algo falhou depois do claim: sem isto o voucher ficaria queimado (usado) sem acesso liberado.
       // So desfaz o que ESTA requisicao reivindicou (id + status 'usado' + este username).

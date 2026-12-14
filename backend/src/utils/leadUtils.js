@@ -137,6 +137,30 @@ async function cpfConfirmado(cpfLimpo, empresaId) {
 }
 
 /**
+ * O CPF tem acesso ATIVO (saldo) que NAO e' o gratis dos portais? Esse acesso (pago, ou criado pelo
+ * admin) nunca pode ser tomado por "reivindicacao" do cadastro provisorio: quem reivindica passa a ser
+ * o dono do MAC/contato do lead e, sem esta trava, pagaria o plano mais barato com o CPF alheio e
+ * ficaria com o tempo empilhado e a senha. Erro de banco = true (lado seguro: nao reivindica).
+ */
+async function acessoAtivoProtegido(cpfLimpo, empresaId) {
+  try {
+    const username = await resolverUsername(empresaId, cpfLimpo);
+    const saldo = await verificarSaldoRadius(username);
+    if (!(saldo.existe && saldo.temSaldo)) return false;
+    return !(await acessoEhGratis(username));
+  } catch (err) {
+    console.warn("[acessoAtivoProtegido] indisponivel:", err.message);
+    return true;
+  }
+}
+
+/** Pode trocar o dono do cadastro provisorio? (CPF nao confirmado por pagamento e sem acesso ativo protegido) */
+async function podeReivindicar(cpfLimpo, empresaId) {
+  if (await cpfConfirmado(cpfLimpo, empresaId)) return false;
+  return !(await acessoAtivoProtegido(cpfLimpo, empresaId));
+}
+
+/**
  * Segundo fator da reconexao por CPF: confere a data de nascimento informada com a
  * gravada no(s) lead(s) desse CPF/empresa (comparacao feita no SQL, sem fuso).
  * Resultados:
@@ -144,7 +168,8 @@ async function cpfConfirmado(cpfLimpo, empresaId) {
  *  - 'ausente'     cadastro sem data gravada (legado): nao ha como verificar;
  *  - 'divergente'  ha data gravada e a informada falta ou nao bate (conta como tentativa errada);
  *  - 'reivindicado' o CPF NAO esta confirmado por pagamento (ver cpfConfirmado) e o chamador
- *                  informou outra data: ela substitui a gravada (ultimo a se cadastrar fica com o
+ *                  informou outra data E o CPF nao tem acesso ativo pago/admin (acessoAtivoProtegido;
+ *                  com acesso ativo o resultado e' 'divergente'): ela substitui a gravada (ultimo a se cadastrar fica com o
  *                  cadastro provisorio) e conta como tentativa. NAO prova titularidade: o chamador
  *                  nunca devolve credenciais existentes nesse caso. Com `reivindicarAusente`, o
  *                  cadastro sem data tambem e' reivindicado (grava a data, se informada);
@@ -194,11 +219,11 @@ async function conferirDataNascimento(cpf, empresaId, data, { mac, ip, reivindic
   };
 
   if (total === 0) {
-    if (reivindicarAusente && !(await cpfConfirmado(cpfLimpo, empresaId))) return reivindicar();
+    if (reivindicarAusente && (await podeReivindicar(cpfLimpo, empresaId))) return reivindicar();
     return "ausente";
   }
   if (dataIso && iguais > 0) return "ok";
-  if (dataIso && !(await cpfConfirmado(cpfLimpo, empresaId))) return reivindicar();
+  if (dataIso && (await podeReivindicar(cpfLimpo, empresaId))) return reivindicar();
   dobTentativas.registrarFalha(ctx);
   return "divergente";
 }
@@ -288,8 +313,13 @@ async function verificarSaldoRadius(username) {
 async function bloqueiaPagamentoAlheio({ cpf, mac, empresaId }) {
   const cpfLimpo = String(cpf || "").replace(/\D/g, "");
   if (cpfLimpo.length !== 11) return false;
-  const saldo = await verificarSaldoRadius(await resolverUsername(empresaId, cpfLimpo));
+  const username = await resolverUsername(empresaId, cpfLimpo);
+  const saldo = await verificarSaldoRadius(username);
   if (!(saldo.existe && saldo.temSaldo)) return false;
+  // Aparelho "do titular": (a) ja usou este acesso (sessao no radacct com o MAC: prova de posse, nao
+  // depende do lead) ou (b) e' o MAC gravado no lead E o CPF e' confirmado por pagamento. So o MAC do
+  // lead nao basta: em CPF provisorio qualquer um o grava ao se cadastrar com o CPF alheio.
+  if (await dispositivoJaUsouAcesso(username, mac)) return false;
   let query = "SELECT mac FROM leads WHERE REPLACE(REPLACE(cpf, '.', ''), '-', '') = ?";
   const params = [cpfLimpo];
   if (empresaId) {
@@ -297,7 +327,8 @@ async function bloqueiaPagamentoAlheio({ cpf, mac, empresaId }) {
     params.push(empresaId);
   }
   const [rows] = await db.execute(query, params);
-  return !rows.some((r) => mesmoDispositivo(r, mac));
+  if (!rows.some((r) => mesmoDispositivo(r, mac))) return true;
+  return !(await cpfConfirmado(cpfLimpo, empresaId));
 }
 
 const MSG_PAGAMENTO_ALHEIO = "Já existe um acesso ativo para este CPF em outro aparelho. Volte ao cadastro e informe a data de nascimento do titular, ou use o usuário e senha que você recebeu.";
@@ -430,12 +461,14 @@ const MSG_ACESSO_ATIVO = "Já existe um acesso ativo para este cadastro. Use o u
  * @param {Object} dados - { nome, email, telefone, mac, ip, aceite, termo }
  */
 async function atualizarLeadExistente(leadId, empresaId, dados = {}) {
-  const { nome, email, telefone, mac, ip, aceite, termo, ap_mac, ssid } = dados;
+  const { nome, email, telefone, mac, ip, aceite, termo, ap_mac, ssid, substituirContato = false } = dados;
 
+  // Reivindicacao do cadastro provisorio: nome/e-mail/telefone passam a ser SO os de quem se cadastrou
+  // agora (vazio = NULL); COALESCE manteria o contato da pessoa anterior e a consulta por CPF o devolveria.
   const sets = [
-    "nome = COALESCE(?, nome)",
-    "email = COALESCE(?, email)",
-    "telefone = COALESCE(?, telefone)",
+    substituirContato ? "nome = ?" : "nome = COALESCE(?, nome)",
+    substituirContato ? "email = ?" : "email = COALESCE(?, email)",
+    substituirContato ? "telefone = ?" : "telefone = COALESCE(?, telefone)",
     "mac = COALESCE(?, mac)",
     "ip = COALESCE(?, ip)",
     "ap_mac = COALESCE(?, ap_mac)",
@@ -462,6 +495,24 @@ async function atualizarLeadExistente(leadId, empresaId, dados = {}) {
   }
 
   await db.execute(query, params);
+
+  if (substituirContato) {
+    // Outras linhas do mesmo CPF (duplicatas antigas) tambem guardam o contato anterior e a busca por
+    // CPF cairia nelas quando a mais nova ficasse sem nome.
+    try {
+      const [[lead]] = await db.execute("SELECT cpf FROM leads WHERE id = ?" + (empresaId ? " AND empresa_id = ?" : ""), empresaId ? [leadId, empresaId] : [leadId]);
+      const cpfLimpo = String(lead?.cpf || "").replace(/\D/g, "");
+      if (cpfLimpo.length === 11) {
+        await db.execute(
+          `UPDATE leads SET nome = NULL, email = NULL, telefone = NULL
+            WHERE id <> ? AND REPLACE(REPLACE(cpf, '.', ''), '-', '') = ?${empresaId ? " AND empresa_id = ?" : ""}`,
+          empresaId ? [leadId, cpfLimpo, empresaId] : [leadId, cpfLimpo]
+        );
+      }
+    } catch (err) {
+      console.warn("[atualizarLeadExistente] limpeza do contato anterior falhou:", err.message);
+    }
+  }
 }
 
 /**
@@ -586,4 +637,4 @@ async function equipamentoDoCliente(empresaId, mikrotikIdReq, plano) {
   }
 }
 
-module.exports = { NOMES_PLANOS_INTERNOS, planoEhInterno, macJaConectado, equipamentoDoCliente, verificarLeadExistente, buscarCadastroPorCpf, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, cpfConfirmado, dispositivoJaUsouAcesso, acessoEhGratis, podeReceberCredenciais, usernamePertenceAoLead, bloqueiaReliberacao, MSG_ACESSO_ATIVO, bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, resolverConfigPortal, resolverCamposPortal, TEXTO_LGPD_DEFAULT };
+module.exports = { NOMES_PLANOS_INTERNOS, planoEhInterno, macJaConectado, equipamentoDoCliente, verificarLeadExistente, buscarCadastroPorCpf, gravarDataNascimento, mesmoDispositivo, verificarSaldoRadius, conferirDataNascimento, cpfConfirmado, acessoAtivoProtegido, dispositivoJaUsouAcesso, acessoEhGratis, podeReceberCredenciais, usernamePertenceAoLead, bloqueiaReliberacao, MSG_ACESSO_ATIVO, bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, atualizarLeadExistente, gravarEquipamentoLead, resolverTextoLgpd, resolverConfigPortal, resolverCamposPortal, TEXTO_LGPD_DEFAULT };
