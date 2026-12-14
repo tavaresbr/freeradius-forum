@@ -3,6 +3,10 @@ const asaas = require("../utils/asaasClient");
 const { liberarUsuario } = require("../controllers/mikrotikAPIController");
 const { registrarUsoCupom } = require("../utils/cupons");
 const { PAGADOR_DESCONHECIDO } = require("../utils/pagadorCpf");
+const { removerAcessoSeSemOutroPagamento } = require("../utils/revogarAcessoPagamento");
+
+// status da cobranca no Asaas (relido na API) -> status interno
+const ESTORNO_ASAAS = { REFUNDED: "refunded", CHARGEBACK_REQUESTED: "charged_back", CHARGEBACK_DISPUTE: "charged_back" };
 
 /**
  * Confere no Asaas (nunca pelo corpo do webhook) se a cobranca do pagamento interno foi paga e, se sim,
@@ -94,4 +98,33 @@ async function confirmarPagamentoAsaas(pagamentoId) {
   return (await confirmarComCredencial(pagamentoId)).resultado;
 }
 
-module.exports = { confirmarPagamentoAsaas, confirmarComCredencial };
+/**
+ * Estorno/chargeback: relê a cobranca no Asaas (o corpo do webhook nao e confiavel), confere a referencia,
+ * so age em pagamento `approved` (UPDATE idempotente) e revoga o acesso so desse pagamento.
+ * Devolve 'revogado' | 'mantido' | 'ignorado'.
+ */
+async function estornarPagamentoAsaas(pagamentoId) {
+  const [[pag]] = await db.query(
+    "SELECT id, empresa_id, status, mp_pagamento_id, gateway, mac, cpf FROM pagamentos WHERE id = ?",
+    [pagamentoId]
+  );
+  if (!pag || pag.gateway !== "asaas" || !pag.mp_pagamento_id || pag.status !== "approved") return "ignorado";
+  const cfg = await asaas.carregarConfig(pag.empresa_id);
+  if (!cfg?.api_key) return "ignorado";
+  const cobranca = await asaas.obterCobranca(cfg, pag.mp_pagamento_id);
+  const novo = ESTORNO_ASAAS[cobranca?.status];
+  if (!novo) return "ignorado";
+  if (cobranca.externalReference !== `pag_${pag.id}_emp_${pag.empresa_id}`) {
+    console.warn(`[asaas] externalReference nao confere no estorno (pag=${pag.id}): ignora`);
+    return "ignorado";
+  }
+  const [m] = await db.query(
+    "UPDATE pagamentos SET status = ? WHERE id = ? AND empresa_id = ? AND status = 'approved'",
+    [novo, pag.id, pag.empresa_id]
+  );
+  if (!m || m.affectedRows < 1) return "ignorado";
+  const removido = await removerAcessoSeSemOutroPagamento(pag);
+  return removido ? "revogado" : "mantido";
+}
+
+module.exports = { confirmarPagamentoAsaas, confirmarComCredencial, estornarPagamentoAsaas };

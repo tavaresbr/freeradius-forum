@@ -157,17 +157,17 @@ const post = (srv, body) => new Promise((resolve, reject) => {
 });
 const macN = (i) => `aa:bb:cc:dd:${String(Math.floor(i / 256)).padStart(2, '0')}:${(i % 256).toString(16).padStart(2, '0')}`;
 
-test('limiters: MAC aleatorio a cada tentativa NAO amplia o teto por IP (volta ao limite base)', async () => {
+test('limiters: MAC aleatorio a cada tentativa NAO amplia o teto por IP (cai de 10x para 5x o limite base)', async () => {
   delete require.cache[require.resolve('../../src/middleware/rateLimiters')];
   const { cupomFalhasLimiter } = require('../../src/middleware/rateLimiters'); // limite base 30
   const srv = await servidor(cupomFalhasLimiter);
   try {
     let bloqueadoEm = null;
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 200; i++) {
       const s = await post(srv, { mac: macN(i), falha: 1 });
       if (s === 429) { bloqueadoEm = i; break; }
     }
-    assert.ok(bloqueadoEm !== null && bloqueadoEm <= 35, `teto por IP deveria voltar a ~30, travou na tentativa ${bloqueadoEm}`);
+    assert.ok(bloqueadoEm !== null && bloqueadoEm > 30 && bloqueadoEm <= 160, `teto por IP deveria ser ~150 (5x), travou na tentativa ${bloqueadoEm}`);
   } finally { srv.close(); }
 });
 
@@ -344,8 +344,10 @@ test('estorno: refunded/charged_back de pagamento approved marca o status e remo
     const up = db.calls.find((c) => /^UPDATE pagamentos SET status = \?/.test(c.sql));
     assert.deepStrictEqual(up.params, [st, 10, 5]);
     assert.match(up.sql, /status = 'approved'/, 'so age em approved (idempotente)');
-    assert.strictEqual(removidos.length, 1);
-    assert.deepStrictEqual(removidos[0], ['aa:bb:cc:dd:ee:ff', true, 5]);
+    assert.strictEqual(removidos.length, 0, 'nao usa mais a remocao por MAC');
+    const dels = db.calls.filter((c) => /^DELETE FROM (radcheck|radreply|radusergroup|radius_users)/.test(c.sql));
+    assert.strictEqual(dels.length, 4);
+    assert.ok(dels.every((c) => c.params[0] === 'e5_52998224725'), 'so o username do pagamento');
   }
 });
 
@@ -354,12 +356,13 @@ test('estorno: outro pagamento aprovado vigente do cliente => marca o status mas
   await disparaEstorno(mod);
   assert.ok(db.calls.some((c) => /^UPDATE pagamentos SET status = \?/.test(c.sql)));
   assert.strictEqual(removidos.length, 0);
+  assert.ok(!db.calls.some((c) => /^DELETE FROM rad/.test(c.sql)), 'nada apagado');
 });
 
 test('estorno: idempotente (webhook repetido, ja marcado) e conferencias de referencia/valor', async () => {
   let r = webhookEstorno({ affected: 0 });
   await disparaEstorno(r.mod);
-  assert.strictEqual(r.removidos.length, 0, 'segunda entrega nao age de novo');
+  assert.ok(!r.db.calls.some((c) => /^DELETE FROM rad/.test(c.sql)), 'segunda entrega nao age de novo');
   r = webhookEstorno({ refMp: 'pag_99_emp_5' });
   await disparaEstorno(r.mod);
   assert.ok(!r.db.calls.some((c) => /^UPDATE pagamentos SET status = \?/.test(c.sql)), 'referencia de outro pagamento');

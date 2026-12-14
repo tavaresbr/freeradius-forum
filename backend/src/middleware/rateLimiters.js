@@ -77,7 +77,7 @@ function falhasPorIpEAparelho({ windowMs, limit, handler, extra }) {
   };
   const porIp = rateLimit({
     ...base,
-    limit: (req) => (macValidoDoCorpo(req) && macsDistintosDoIp(chaveIp(req)) <= MAX_MACS_NAT ? limit * 10 : limit),
+    limit: (req) => (!macValidoDoCorpo(req) ? limit : macsDistintosDoIp(chaveIp(req)) <= MAX_MACS_NAT ? limit * 10 : limit * 5),
     keyGenerator: chaveIp,
   });
   const porAparelho = rateLimit({

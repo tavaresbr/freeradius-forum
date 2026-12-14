@@ -13,7 +13,10 @@ const RE_MAC = /^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i;
 /** MAC no formato aa:bb:cc:dd:ee:ff (ou com hifen); qualquer outra coisa vira "". */
 const normalizarMac = (v) => (RE_MAC.test(String(v ?? "").trim()) ? String(v).trim() : "");
 /** IPv4/IPv6 valido; senao "". */
-const normalizarIp = (v) => (net.isIP(String(v ?? "").trim()) ? String(v).trim() : "");
+const normalizarIp = (v) => {
+  const t = String(v ?? "").trim();
+  return t.length <= 45 && !t.includes("%") && net.isIP(t) ? t : "";
+};
 /** id numerico (id de mikrotik na URL); senao null. */
 const normalizarId = (v) => (/^\d{1,10}$/.test(String(v ?? "")) ? String(v) : null);
 /** slug/identificador simples: so letras, numeros, _ e -. */
