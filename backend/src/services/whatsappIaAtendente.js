@@ -10,7 +10,7 @@ const { resolverUsername } = require("../utils/usernameRadius");
 const naoPerturbe = require("../utils/naoPerturbe");
 const { temRecurso, obterStatus } = require("../utils/assinatura");
 const { temColuna } = require("../utils/schemaCache");
-const { verificarSaldoRadius } = require("../utils/leadUtils");
+const { verificarSaldoRadius, cpfConfirmado } = require("../utils/leadUtils");
 const { linkPlanosDoCliente } = require("../utils/linkPlanos");
 const horario = require("../utils/horarioAtendimento");
 const cfgIa = require("../utils/iaAtendente");
@@ -33,11 +33,26 @@ async function leadDaConversa(empresaId, conv) {
   return l || null;
 }
 
+// O lead da conversa e' achado tambem pelo TELEFONE (webhook), e o telefone de um cadastro nao prova que quem esta
+// no chat e' o titular do CPF: quem cadastrou o CPF de outra pessoa com o proprio numero veria saldo/pagamento dela.
+// Por isso as ferramentas so entregam dados do lead quando o CPF e' CONFIRMADO por pagamento/importacao
+// (`cpfConfirmado`, mesma regra das travas de titularidade). Sem isso: "nao localizado" e o modelo e' orientado a
+// chamar um atendente. Limite: `cpfConfirmado` devolve true em erro de banco (lado seguro das travas de CPF).
+const NAO_LOCALIZADO = { situacao: "nao_localizado", encontrado: false, observacao: "Nao foi possivel localizar o cadastro deste contato com seguranca. Nao diga que o cliente nao tem cadastro: sugira falar com um atendente (chamar_atendente)." };
+async function leadAutorizado(ctx) {
+  if (ctx.leadAutorizado !== undefined) return ctx.leadAutorizado;
+  const lead = await leadDaConversa(ctx.empresaId, ctx.conv);
+  const cpf = soDigitos(lead?.cpf);
+  ctx.leadAutorizado = lead && cpf.length === 11 && (await cpfConfirmado(cpf, ctx.empresaId)) ? lead : null;
+  return ctx.leadAutorizado;
+}
+
 // ---- ferramentas (somente leitura, escopadas pela conversa) ----
 async function ferramentaSaldo(ctx) {
   if (ctx.simulado) return { situacao: "ativo", minutos_restantes: 45, observacao: "dados de exemplo (teste)" };
-  const cpf = soDigitos((await leadDaConversa(ctx.empresaId, ctx.conv))?.cpf);
-  if (!cpf) return { situacao: "sem_cadastro" };
+  const lead = await leadAutorizado(ctx);
+  if (!lead) return { ...NAO_LOCALIZADO };
+  const cpf = soDigitos(lead.cpf);
   const sd = await verificarSaldoRadius(await resolverUsername(ctx.empresaId, cpf));
   if (!sd.existe) return { situacao: "sem_acesso" };
   if (!sd.temSaldo) return { situacao: "tempo_esgotado" };
@@ -46,9 +61,9 @@ async function ferramentaSaldo(ctx) {
 
 async function ferramentaUltimoPagamento(ctx) {
   if (ctx.simulado) return { encontrado: true, plano: "Plano exemplo", valor_reais: 5, situacao: "approved", data: "2026-01-01", observacao: "dados de exemplo (teste)" };
-  const lead = await leadDaConversa(ctx.empresaId, ctx.conv);
-  const cpf = soDigitos(lead?.cpf);
-  if (!lead && !cpf) return { encontrado: false };
+  const lead = await leadAutorizado(ctx);
+  if (!lead) return { ...NAO_LOCALIZADO };
+  const cpf = soDigitos(lead.cpf);
   const [[p]] = await db.query(
     `SELECT p.status, p.valor, p.criado_em, pl.nome AS plano FROM pagamentos p LEFT JOIN planos pl ON pl.id = p.plano_id
       WHERE p.empresa_id = ? AND (p.cliente_id = ? OR (? <> '' AND REPLACE(REPLACE(REPLACE(p.cpf,'.',''),'-',''),' ','') = ?))
@@ -61,7 +76,7 @@ async function ferramentaUltimoPagamento(ctx) {
 
 async function ferramentaLinkPlanos(ctx) {
   if (ctx.simulado) return { link: "https://exemplo.com/planos (link de exemplo)" };
-  const lead = await leadDaConversa(ctx.empresaId, ctx.conv);
+  const lead = await leadAutorizado(ctx); // sem CPF confirmado o link e' generico (nao carrega o cadastro de ninguem)
   const cpf = soDigitos(lead?.cpf);
   let nasId = null;
   if (cpf) {
@@ -277,6 +292,10 @@ async function processar(empresaId, conversaId, m, agora = new Date()) {
       return { tratada: false, motivo: "envio_falhou" };
     }
     return { tratada: true, motivo: "respondida" };
+  } catch (err) {
+    // Excecao depois da reserva da cota: devolve (a resposta nao saiu) e deixa o erro subir como antes.
+    if (reservou) { reservou = false; await iaUso.devolver(empresaId).catch(() => {}); }
+    throw err;
   } finally {
     emAndamento.delete(`${empresaId}:${conversaId}`);
   }

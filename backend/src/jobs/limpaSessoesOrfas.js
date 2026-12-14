@@ -20,11 +20,21 @@ const db = require('../../db');
 const LIMITE_MIKROTIK_MIN = 15;
 const LIMITE_OUTROS_HORAS = 24;
 
+// Trava: uma rodada por vez.
+let emExecucao = false;
+
 async function limpaSessoesOrfas() {
+  if (emExecucao) return { pulado: true };
+  emExecucao = true;
   try {
     const [result] = await db.query(
       `UPDATE radacct
-         SET acctstoptime = NOW(),
+         -- ORDEM IMPORTA (MySQL avalia da esquerda para a direita): o tempo consumido e' calculado com o
+         -- acctupdatetime ANTIGO, antes dele virar NOW().
+         SET acctsessiontime = GREATEST(COALESCE(acctsessiontime, 0),
+                                        TIMESTAMPDIFF(SECOND, acctstarttime, COALESCE(acctupdatetime, acctstarttime))),
+             acctstoptime = NOW(),
+             acctupdatetime = NOW(),
              acctterminatecause = 'Stale-Session'
        WHERE acctstoptime IS NULL
          AND (
@@ -45,6 +55,8 @@ async function limpaSessoesOrfas() {
   } catch (err) {
     console.error('[limpaSessoesOrfas] Erro:', err);
     throw err;
+  } finally {
+    emExecucao = false;
   }
 }
 

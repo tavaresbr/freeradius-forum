@@ -11,6 +11,12 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '..', '.e
 const db = require('../../db');
 const { invalidar, tabelaInexistente } = require('../utils/assinatura');
 
+const MAX_TENTATIVAS = 3;
+// Tentativas de aviso por assinatura+tipo (memoria do processo): erro transitorio (Evolution fora) tenta de
+// novo na rodada seguinte; numero que sempre falha para na 3a e e' marcado como tratado.
+const tentativas = new Map();
+let emExecucao = false;
+
 const FIM = "IF(a.status = 'trial', a.trial_ate, a.vence_em)";
 
 function mensagem(tipo, nome, dataFim) {
@@ -28,18 +34,30 @@ async function avisar(tipo, empresaPlataforma) {
        FROM assinaturas a JOIN empresas e ON e.id = a.empresa_id WHERE ${cond}`
   );
   if (!rows.length) return;
-  const { enviarMensagemDireta } = require('../controllers/whatsappController');
+  const { enviarMensagemEstrita } = require('../controllers/whatsappController');
   for (const r of rows) {
-    try {
-      if (r.telefone) await enviarMensagemDireta(r.telefone, mensagem(tipo, r.nome, r.fim), empresaPlataforma);
-    } catch (err) {
-      console.error(`[verificaAssinaturas] aviso ${tipo} falhou (assinatura ${r.id}):`, err.message);
+    const chave = `${r.id}:${tipo}`;
+    // Sem telefone nao ha o que enviar: marca como tratado para nao repetir toda hora.
+    if (!r.telefone) {
+      await db.query('UPDATE assinaturas SET ultimo_aviso = ? WHERE id = ?', [tipo, r.id]);
+      continue;
     }
+    try {
+      await enviarMensagemEstrita(r.telefone, mensagem(tipo, r.nome, r.fim), empresaPlataforma);
+    } catch (err) {
+      const n = (tentativas.get(chave) || 0) + 1;
+      tentativas.set(chave, n);
+      console.error(`[verificaAssinaturas] aviso ${tipo} falhou (assinatura ${r.id}, tentativa ${n}/${MAX_TENTATIVAS}):`, err.message);
+      if (n < MAX_TENTATIVAS) continue; // nao grava: a proxima rodada tenta de novo
+    }
+    tentativas.delete(chave);
     await db.query('UPDATE assinaturas SET ultimo_aviso = ? WHERE id = ?', [tipo, r.id]);
   }
 }
 
 async function verificaAssinaturas() {
+  if (emExecucao) return { pulado: true };
+  emExecucao = true;
   try {
     const [r] = await db.query(
       `UPDATE assinaturas a SET a.status = 'vencida'
@@ -54,6 +72,8 @@ async function verificaAssinaturas() {
     await avisar('d0', plataforma);
   } catch (err) {
     if (!tabelaInexistente(err)) console.error('[verificaAssinaturas] erro:', err.message);
+  } finally {
+    emExecucao = false;
   }
 }
 

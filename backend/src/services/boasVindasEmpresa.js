@@ -50,7 +50,47 @@ async function carregarEmpresa(empresaId) {
   return { ...emp, plano, trialAte, venceEm };
 }
 
-const variaveis = (emp) => montarVars({ empresa: emp, plano: emp.plano, trialAte: emp.trialAte, venceEm: emp.venceEm, linkPainel: linkPainelDaEmpresa(emp.slug) });
+const variaveis = (emp, { sanitizar = false } = {}) => {
+  const v = montarVars({ empresa: emp, plano: emp.plano, trialAte: emp.trialAte, venceEm: emp.venceEm, linkPainel: linkPainelDaEmpresa(emp.slug) });
+  if (sanitizar) { v.nome = limparTextoVar(v.nome) || "tudo bem"; v.empresa = limparTextoVar(v.empresa); }
+  return v;
+};
+
+// Nome da empresa/contato e' texto digitado por quem se cadastra: nas mensagens AUTOMATICAS (saem do numero da
+// plataforma) vira texto simples (sem URL, sem quebra de linha, ate 60 caracteres), para o numero nao virar canal de
+// spam/phishing com o texto de um atacante.
+function limparTextoVar(valor, max = 60) {
+  return String(valor || "")
+    .replace(/(?:https?:\/\/|www\.)\S*/gi, " ")
+    .replace(/https?/gi, " ")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max)
+    .trim();
+}
+
+// Boas-vindas automaticas: no maximo 1 por telefone (10 ultimos digitos) a cada 24 h, mesmo para empresas diferentes
+// (varios cadastros com o mesmo numero nao transformam o WhatsApp da plataforma em canal de spam). Consulta o
+// whatsapp_logs; se a tabela faltar, a memoria do processo cobre. O envio manual do dono nao passa por aqui.
+const JANELA_TELEFONE_MS = 24 * 3600 * 1000;
+const enviadosPorTelefone = new Map();
+async function telefoneJaRecebeu(tel) {
+  const fim = String(tel).slice(-10);
+  const t = enviadosPorTelefone.get(fim);
+  if (t && Date.now() - t < JANELA_TELEFONE_MS) return true;
+  try {
+    const [[r]] = await db.query(
+      `SELECT COUNT(*) AS n FROM whatsapp_logs
+        WHERE empresa_id = ? AND contexto_tipo = 'boas_vindas_empresa' AND status = 'ok'
+          AND criado_em >= DATE_SUB(NOW(), INTERVAL 24 HOUR) AND RIGHT(telefone, 10) = ?`,
+      [plataformaId(), fim]
+    );
+    return Number(r && r.n) > 0;
+  } catch {
+    return false; // tabela ausente: so a memoria vale
+  }
+}
 
 // Conversa da empresa-cliente na caixa de entrada da plataforma (acha pelo telefone, senao cria; mesmo criterio de
 // "Nova conversa" do chat). Lanca { status } quando o telefone nao serve.
@@ -109,6 +149,12 @@ async function enviarBoasVindas(empresaId, opts = {}) {
     if (!tel) return { ok: false, motivo: "telefone_invalido" };
     if (!(await instanciaConectada(plataformaId()))) return { ok: false, motivo: "whatsapp_desconectado" };
 
+    if (!opts.forcar && (await telefoneJaRecebeu(tel))) {
+      // Marca como tratada: sem isso o job reabriria a mesma empresa a cada rodada por 24 h.
+      await db.query("UPDATE empresas SET boas_vindas_em = NOW() WHERE id = ? AND boas_vindas_em IS NULL", [empresaId]).catch(() => {});
+      return { ok: false, motivo: "telefone_repetido" };
+    }
+
     // Reserva atomica: dois disparos (cadastro + job) nunca mandam duas vezes.
     let reservou = false;
     if (!opts.forcar) {
@@ -117,7 +163,8 @@ async function enviarBoasVindas(empresaId, opts = {}) {
       reservou = true;
     }
     try {
-      await enviar(emp, tel, renderTemplate(cfg.mensagem, variaveis(emp)), "boas_vindas_empresa", { adminId: opts.forcar ? opts.adminId : null, automatica: !opts.forcar });
+      await enviar(emp, tel, renderTemplate(cfg.mensagem, variaveis(emp, { sanitizar: !opts.forcar })), "boas_vindas_empresa", { adminId: opts.forcar ? opts.adminId : null, automatica: !opts.forcar });
+      enviadosPorTelefone.set(String(tel).slice(-10), Date.now());
     } catch (err) {
       if (reservou) await db.query("UPDATE empresas SET boas_vindas_em = NULL WHERE id = ?", [empresaId]).catch(() => {});
       return { ok: false, motivo: "erro_envio", erro: err.message };
@@ -148,7 +195,7 @@ async function enviarLembreteAtivacao(empresaId) {
     if (Number(ja.n) > 0) return { ok: false, motivo: "ja_enviado" };
     await registrarHistorico(empresaId, null, "lembrete_ativacao", "Lembrete de ativação enviado");
     try {
-      await enviar(emp, tel, renderTemplate(cfg.lembrete_ativacao.mensagem, variaveis(emp)), "lembrete_ativacao_empresa", { automatica: true });
+      await enviar(emp, tel, renderTemplate(cfg.lembrete_ativacao.mensagem, variaveis(emp, { sanitizar: true })), "lembrete_ativacao_empresa", { automatica: true });
     } catch (err) {
       await db.query("DELETE FROM empresa_historico WHERE empresa_id = ? AND acao = 'lembrete_ativacao'", [empresaId]).catch(() => {});
       return { ok: false, motivo: "erro_envio", erro: err.message };
@@ -180,4 +227,4 @@ async function enviarManual(empresaId, texto, adminId) {
   return { ok: true, conversa_id: conversa.id };
 }
 
-module.exports = { obterConfig, salvarConfig, enviarBoasVindas, enviarLembreteAtivacao, enviarManual, abrirConversaDaEmpresa, carregarEmpresa, variaveis, plataformaId };
+module.exports = { obterConfig, salvarConfig, enviarBoasVindas, enviarLembreteAtivacao, enviarManual, abrirConversaDaEmpresa, carregarEmpresa, variaveis, limparTextoVar, plataformaId };

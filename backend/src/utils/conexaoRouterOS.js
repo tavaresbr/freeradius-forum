@@ -26,15 +26,25 @@ async function fecharConexao(conn) {
 
 /**
  * Erro de socket vindo do RouterOS que NAO deve derrubar o processo (ver `uncaughtException` do server.js).
- * Reconhece pelo codigo de rede ou por stack dentro da node-routeros (o socket cru nao diz de quem e').
+ * So reconhece quando o stack passa pela node-routeros E (codigo de rede OU mensagem do `!empty`/UNKNOWNREPLY).
  */
 const CODIGOS_SOCKET = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN", "ECONNABORTED"]);
 function erroDeSocketRouterOS(err) {
   if (!err) return false;
+  // So vale se o erro nasceu DENTRO da node-routeros: um ECONNREFUSED do MySQL (ou de qualquer outro
+  // socket) nao pode ser engolido, o processo precisa reiniciar (PM2).
   const stack = String(err.stack || "");
-  if (stack.includes("node-routeros")) return true;
+  if (!stack.includes("node-routeros")) return false;
   const codigo = String(err.code || err.errno || "").toUpperCase();
-  return CODIGOS_SOCKET.has(codigo);
+  if (CODIGOS_SOCKET.has(codigo)) return true;
+  return erroEmptyRouterOS(err);
 }
 
-module.exports = { criarConexao, fecharConexao, erroDeSocketRouterOS, CODIGOS_SOCKET };
+/** Resposta `!empty` do RouterOS 7 que a node-routeros nao conhece (UNKNOWNREPLY). */
+function erroEmptyRouterOS(err) {
+  if (!err) return false;
+  if (String(err.errno || err.code || "") === "UNKNOWNREPLY") return true;
+  return !!(err.message && String(err.message).includes("!empty"));
+}
+
+module.exports = { criarConexao, fecharConexao, erroDeSocketRouterOS, erroEmptyRouterOS, CODIGOS_SOCKET };

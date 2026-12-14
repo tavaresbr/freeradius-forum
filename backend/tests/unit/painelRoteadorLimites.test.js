@@ -82,11 +82,19 @@ test('criarConexao registra o listener de erro e emitir `error` nao lanca', () =
   assert.doesNotThrow(() => conn.l.error(Object.assign(new Error('x'), { code: 'ECONNRESET' })));
 });
 
-test('erroDeSocketRouterOS: codigos de rede e stack da node-routeros nao sao fatais; o resto e', () => {
+test('erroDeSocketRouterOS: so e nao fatal com stack da node-routeros E (codigo de socket OU !empty); o resto e fatal', () => {
+  const stackRos = 'Error\n at x (/app/node_modules/node-routeros/dist/connector/Connector.js:1:1)';
   for (const code of ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH']) {
-    assert.strictEqual(erroDeSocketRouterOS(Object.assign(new Error('x'), { code })), true, code);
+    // do roteador: nao fatal
+    assert.strictEqual(erroDeSocketRouterOS(Object.assign(new Error('x'), { code, stack: stackRos })), true, code);
+    // do MySQL/outro socket (sem node-routeros no stack): fatal
+    assert.strictEqual(erroDeSocketRouterOS(Object.assign(new Error('x'), { code })), false, code + ' fora da lib');
   }
-  assert.strictEqual(erroDeSocketRouterOS(Object.assign(new Error('x'), { stack: 'Error\n at x (/app/node_modules/node-routeros/dist/connector/Connector.js:1:1)' })), true);
+  assert.strictEqual(erroDeSocketRouterOS(Object.assign(new Error('Tried to process unknown reply: !empty'), { stack: stackRos })), true);
+  assert.strictEqual(erroDeSocketRouterOS(Object.assign(new Error('x'), { errno: 'UNKNOWNREPLY', stack: stackRos })), true);
+  // stack da lib mas erro de programacao: fatal
+  assert.strictEqual(erroDeSocketRouterOS(Object.assign(new TypeError('undefined is not a function'), { stack: stackRos })), false);
+  assert.strictEqual(erroDeSocketRouterOS(new Error('mensagem !empty fora da lib')), false);
   assert.strictEqual(erroDeSocketRouterOS(new TypeError('undefined is not a function')), false);
   assert.strictEqual(erroDeSocketRouterOS(null), false);
 });
