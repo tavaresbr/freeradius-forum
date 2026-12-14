@@ -40,7 +40,7 @@ async function recontarEFechar(envio) {
   }
 }
 
-async function processarEnvio(envio, { dormirFn }) {
+async function processarEnvio(envio, { dormirFn, renovar = () => {} }) {
   if (!(await temRecurso(envio.empresa_id, "whatsapp"))) {
     // Plano/adicional sem WhatsApp: pausa (o admin ve na tela; volta a enviar ao contratar e retomar).
     await db.execute("UPDATE promocao_envios SET status = 'pausada' WHERE id = ? AND status = 'em_andamento'", [envio.id]);
@@ -74,6 +74,7 @@ async function processarEnvio(envio, { dormirFn }) {
     if (!atual || atual.status !== "em_andamento") break;
 
     const d = pendentes[i];
+    renovar(); // watchdog: a rodada ainda trabalha
 
     // Quem pediu para sair depois de a fila ser criada nao recebe
     if (d.lead_id) {
@@ -99,9 +100,16 @@ async function processarEnvio(envio, { dormirFn }) {
     // Aviso operacional nao leva o rodape de marketing ("responda SAIR")
     const aviso = envio.tipo === "aviso";
     const mensagem = aviso ? montarMensagemAviso(envio.mensagem, d.nome) : montarMensagem(envio.mensagem, d.nome);
+    // Reserva ANTES de enviar: so uma rodada pega o destinatario (UPDATE condicionado a 'pendente'). Nao ha status
+    // intermediario no ENUM (sem migration), entao reserva-se como 'enviado' e, se o envio lanca, vira 'erro'. Nunca
+    // volta a 'pendente': em timeout/5xx a mensagem pode ter saido e reenviar duplicaria (ver erroEnvioWhatsapp).
+    const [reserva] = await db.execute(
+      "UPDATE promocao_destinatarios SET status = 'enviado', enviado_em = NOW() WHERE id = ? AND status = 'pendente'",
+      [d.id]
+    );
+    if (!reserva || reserva.affectedRows === 0) continue; // outra rodada ja pegou
     try {
       await enviarMensagemEstrita(d.telefone, mensagem, envio.empresa_id, numeroId);
-      await db.execute("UPDATE promocao_destinatarios SET status = 'enviado', enviado_em = NOW() WHERE id = ?", [d.id]);
       await gravarLog({ empresa_id: envio.empresa_id, telefone: d.telefone, mensagem, contexto_tipo: aviso ? "aviso_operacional" : "promocao", referencia_id: envio.id, status: "ok" });
     } catch (err) {
       const msg = String(erroEvolution(err)).slice(0, 500);
@@ -129,7 +137,7 @@ async function enviaPromocoes(opts = {}) {
       if (empresasAtendidas.has(envio.empresa_id)) continue; // 1 promocao por empresa por rodada
       empresasAtendidas.add(envio.empresa_id);
       try {
-        await processarEnvio(envio, { dormirFn });
+        await processarEnvio(envio, { dormirFn, renovar: () => trava.renovar(geracao) });
       } catch (err) {
         console.error(`[promocoes] erro no envio ${envio.id}:`, err.message);
       }

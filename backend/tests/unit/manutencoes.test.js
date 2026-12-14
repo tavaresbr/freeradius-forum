@@ -157,7 +157,8 @@ test('job: etapa devida cria 1 envio de aviso em andamento com a mensagem render
   const { db } = await rodarJob();
   const env = db.calls.find((c) => /^INSERT INTO promocao_envios/.test(c.sql));
   assert.strictEqual(env.params[0], 7);
-  assert.match(env.sql, /'aviso'.*'em_andamento'/);
+  assert.match(env.sql, /'aviso'.*'rascunho'/); // nasce rascunho; vira em_andamento depois dos destinatarios
+  assert.ok(db.calls.some((c) => /^UPDATE promocao_envios SET status = 'em_andamento'/.test(c.sql)));
   assert.strictEqual(env.params[2], 'Oi {{nome}} Praça 02/11 22:00');
   assert.deepStrictEqual(JSON.parse(env.params[3]), { origem: 'manutencao', manutencao_id: 5, etapa: 'a1440' });
   const dest = db.calls.find((c) => /^INSERT INTO promocao_destinatarios/.test(c.sql));

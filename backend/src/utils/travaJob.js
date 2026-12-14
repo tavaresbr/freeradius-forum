@@ -26,6 +26,12 @@ function criarTrava(nome, maxMs, { agora = Date.now } = {}) {
       if (minhaGeracao !== undefined && minhaGeracao !== geracao) return;
       desde = null;
     },
+    /** Renova a trava (reinicia o relogio do watchdog) enquanto a rodada ainda trabalha; so vale para a dona atual. */
+    renovar(minhaGeracao) {
+      if (desde === null || (minhaGeracao !== undefined && minhaGeracao !== geracao)) return false;
+      desde = agora();
+      return true;
+    },
     ocupada: () => desde !== null,
     ultima: 0,
   };

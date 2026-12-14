@@ -15,6 +15,7 @@ const { montarLinkPlanos } = require("../utils/linkPlanos");
 const { portalHostDaEmpresa } = require("../utils/dominioPortal");
 const { envioCertamenteFalhou, criarContadorTentativas } = require("../utils/erroEnvioWhatsapp");
 const { criarTrava } = require("../utils/travaJob");
+const { limparTextoVar } = require("../utils/textoMensagemSegura");
 
 const MAX_POR_RODADA = 5; // por empresa (ritmo humano; o resto fica para a proxima rodada)
 const INTERVALO_MS = [3000, 8000];
@@ -26,7 +27,7 @@ const tentativas = criarContadorTentativas();
 const trava = criarTrava("aviso-expiracao", 15 * 60 * 1000);
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
-const primeiroNome = (n) => String(n || "").trim().split(/\s+/)[0] || "cliente";
+const primeiroNome = (n) => limparTextoVar(String(n || "").trim().split(/\s+/)[0], "cliente"); // sem URL/dominio (rele de link)
 
 const SQL_SESSOES = `
   SELECT ru.username, ru.liberado_em, ru.nas_id, p.nome AS plano, t.restante
@@ -50,6 +51,12 @@ const SQL_SESSOES = `
     JOIN radius_users ru ON ru.username = t.username AND ru.empresa_id = ?
     LEFT JOIN planos p ON p.id = ru.plano_id
    WHERE t.restante IS NOT NULL AND t.restante > 0 AND t.restante <= ?
+     AND ru.username REGEXP '^(e[0-9]+_)?[0-9]{11}$'
+     AND NOT EXISTS (SELECT 1 FROM whatsapp_avisos_expiracao wa
+                      WHERE wa.empresa_id = ru.empresa_id
+                        AND wa.username COLLATE utf8mb4_unicode_ci = ru.username COLLATE utf8mb4_unicode_ci
+                        AND wa.liberado_em = COALESCE(ru.liberado_em, '1970-01-01 00:00:00'))
+   ORDER BY t.restante ASC
    LIMIT 50`;
 
 async function empresasComAviso() {

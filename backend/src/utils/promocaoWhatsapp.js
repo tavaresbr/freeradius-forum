@@ -2,6 +2,7 @@
 // Funcoes puras (exceto selecionarDestinatarios, que recebe o db) para ficarem testaveis.
 const { renderTemplate, normalizarTelefone } = require("../services/whatsappNotify");
 const naoPerturbe = require("./naoPerturbe");
+const { limparTextoVar } = require("./textoMensagemSegura");
 
 const MAX_NOME = 150;
 const MAX_MENSAGEM = 1000;
@@ -58,7 +59,7 @@ function primeiroNome(nome) {
 
 // Mensagem final: modelo com {{nome}} + rodape de descadastro (sempre).
 function montarMensagem(modelo, nome) {
-  return renderTemplate(String(modelo || "").trim(), { nome: primeiroNome(nome) || "cliente" }) + RODAPE;
+  return renderTemplate(String(modelo || "").trim(), { nome: limparTextoVar(primeiroNome(nome), "cliente") }) + RODAPE;
 }
 
 function validarEnvio(body) {

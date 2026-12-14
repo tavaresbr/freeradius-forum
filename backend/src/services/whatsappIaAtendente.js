@@ -168,13 +168,9 @@ async function nomeDaEmpresa(empresaId) {
 
 async function enviar(empresaId, conv, texto) {
   const svc = require("./whatsappAtendimento"); // lazy: evita dependencia circular
-  const r = await svc.enviarTexto(empresaId, null, conv, texto, { automatica: true });
-  if (await temColuna("whatsapp_mensagens", "ia")) {
-    await db.query(
-      "UPDATE whatsapp_mensagens SET ia = 1 WHERE empresa_id = ? AND conversa_id = ? AND direcao = 'out' ORDER BY id DESC LIMIT 1",
-      [empresaId, conv.id]
-    ).catch(() => {});
-  }
+  // A marca ia vai na propria linha do envio (e e' copiada para a linha real se o eco fromMe chegar antes da resposta
+  // HTTP, caso {duplicada:true}); nao ha mais UPDATE "da ultima mensagem out", que errava a linha nesse caso.
+  const r = await svc.enviarTexto(empresaId, null, conv, texto, { automatica: true, ia: true });
   return r;
 }
 
@@ -327,7 +323,9 @@ async function processarUnico(empresaId, conversaId, m, agora = new Date(), { re
  */
 async function processar(empresaId, conversaId, m, agora = new Date()) {
   const chave = `${empresaId}:${conversaId}`;
-  const r = await processarUnico(empresaId, conversaId, m, agora);
+  let r;
+  try { r = await processarUnico(empresaId, conversaId, m, agora); }
+  catch (err) { pendentes.delete(chave); throw err; } // excecao: nao deixa a entrada presa no Map
   if (r.motivo === "em_andamento") return r; // marcada como pendente: quem esta respondendo cuida dela
   for (let i = 0; i < MAX_REPROCESSOS && pendentes.has(chave); i += 1) {
     const ultima = pendentes.get(chave);

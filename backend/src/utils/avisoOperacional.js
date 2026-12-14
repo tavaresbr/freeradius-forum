@@ -1,6 +1,7 @@
 // Aviso operacional (queda, manutencao): validacao, mensagem e selecao de quem esta conectado AGORA.
 // Reaproveita a fila de promocoes (promocao_envios.tipo = 'aviso'). Respeita o opt-out ("SAIR") mesmo sendo aviso de servico.
 const { renderTemplate, normalizarTelefone } = require("../services/whatsappNotify");
+const { limparTextoVar } = require("./textoMensagemSegura");
 
 const MAX_NOME = 150;
 const MAX_MENSAGEM = 1000;
@@ -9,7 +10,7 @@ const MAX_DESTINATARIOS = 500;
 const primeiroNome = (n) => (String(n || "").trim().split(/\s+/)[0] || "").slice(0, 40);
 
 /** Aviso nao leva o rodape "responda SAIR" de marketing. */
-const montarMensagemAviso = (modelo, nome) => renderTemplate(String(modelo || "").trim(), { nome: primeiroNome(nome) || "cliente" });
+const montarMensagemAviso = (modelo, nome) => renderTemplate(String(modelo || "").trim(), { nome: limparTextoVar(primeiroNome(nome), "cliente") });
 
 function validarAviso(body) {
   const nome = String(body?.nome || "").trim() || "Aviso operacional";

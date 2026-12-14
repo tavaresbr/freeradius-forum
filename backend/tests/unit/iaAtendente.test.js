@@ -81,7 +81,7 @@ test('IA responde (1a vez com apresentacao), marca automatica, mascara CPF e usa
   assert.deepStrictEqual([r.tratada, r.motivo], [true, 'respondida']);
   assert.match(enviados[0][3], /assistente virtual da Acme Telecom/);
   assert.match(enviados[0][3], /Custa R\$ 5 por hora\./);
-  assert.deepStrictEqual(enviados[0][4], { automatica: true });
+  assert.deepStrictEqual(enviados[0][4], { automatica: true, ia: true });
   const req = chamadas[0];
   assert.deepStrictEqual(req.system[0].cache_control, { type: 'ephemeral' });
   assert.ok(!JSON.stringify(req.messages).includes('123.456.789-09'));
