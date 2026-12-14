@@ -5,6 +5,10 @@ services:
       - WG_HOST=152.67.36.99
       - PASSWORD_HASH=COLOQUE_O_HASH_AQUI
       - PORT=51821
+      # Painel web do wg-easy SO em localhost (o container usa network_mode: host, entao sem isso
+      # ele ficaria exposto na internet). Para acessar de fora, use um tunel SSH:
+      #   ssh -L 51821:127.0.0.1:51821 usuario@IP_DO_SERVIDOR   e abra http://localhost:51821
+      - WEBUI_HOST=127.0.0.1
       - WG_PORT=51820
     image: ghcr.io/wg-easy/wg-easy:14
     container_name: wg-easy

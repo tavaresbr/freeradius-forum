@@ -120,6 +120,10 @@ const atualizarAdmin = async (req, res) => {
   if (perfil !== undefined && !perfilValido(perfil)) {
     return res.status(400).json({ message: "Perfil inválido" });
   }
+  // Role desconhecida (rank 0) passaria em todos os checks de hierarquia: recusa.
+  if (role !== undefined && role !== null && role !== "" && !Object.prototype.hasOwnProperty.call(ROLE_RANK, role)) {
+    return res.status(400).json({ message: "Role inválida" });
+  }
 
   const alvo = await Admin.findById(id);
   if (!alvo) return res.status(404).json({ message: "Administrador não encontrado" });
@@ -140,6 +144,10 @@ const atualizarAdmin = async (req, res) => {
   // Se tentar trocar a role, precisa poder atribuir a nova role.
   if (role && !podeGerenciarRole(req.user.role, role)) {
     return res.status(403).json({ message: "Você não pode atribuir uma role superior à sua" });
+  }
+  // Promover a super_admin e' coisa do dono da plataforma (como no criarAdmin).
+  if (role === 'super_admin' && alvo.role !== 'super_admin' && !(await ehDonoPlataforma(req.user.id, req.user.role))) {
+    return res.status(403).json({ message: "Apenas o dono da plataforma pode promover a super admin" });
   }
 
   // Troca de perfil: so Administrador concede Administrador, e a empresa nunca fica sem um.

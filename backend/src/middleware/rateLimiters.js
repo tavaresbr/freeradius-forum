@@ -34,50 +34,64 @@ const loginPorContaLimiter = rateLimit({
   handler: jsonHandler('Muitas tentativas de login para esta conta. Tente novamente em alguns minutos.'),
 });
 
-// Cartao no hotspot (POST /api/pagamentos/gerar-cartao): endpoint publico que cobra na conta MP da empresa.
-// Sem teto proprio serve para "testar cartoes" em massa. Conta so as FALHAS (recusa/erro = 4xx) por IP e por
-// aparelho (MAC) / CPF informado; a compra aprovada nao consome cota.
+// Limites de FALHAS (4xx; a requisicao aprovada nao consome cota) do captive portal. Todos os clientes de um
+// estabelecimento saem pelo MESMO IP publico, entao um teto so por IP tranca o local inteiro por causa de um
+// unico aparelho com erro. Duas travas: (1) IP+MAC valido (aparelho; `extra` acrescenta o CPF no cartao) com o
+// limite normal e (2) teto por IP 10x maior, que so segura abuso grosseiro. Sem MAC valido no corpo o IP volta a
+// valer o limite normal (nao ha identidade de aparelho). O MAC vem do cliente (spoofavel): girar MAC contorna so
+// a trava (1), nunca o teto (2).
 const hashCurto = (v) => crypto.createHash('sha256').update(String(v || '').toLowerCase()).digest('hex').slice(0, 24);
-const falhasCartao = (limit, keyGenerator) => rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit,
-  skipSuccessfulRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator,
-  handler: jsonHandler('Muitas tentativas de pagamento com cartao. Aguarde alguns minutos ou pague com PIX.'),
-});
+function macValidoDoCorpo(req) {
+  return normalizarMac((req.body && req.body.mac) || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+}
+function falhasPorIpEAparelho({ windowMs, limit, handler, extra }) {
+  const base = { windowMs, standardHeaders: true, legacyHeaders: false, skipSuccessfulRequests: true, handler };
+  const porIp = rateLimit({
+    ...base,
+    limit: (req) => (macValidoDoCorpo(req) ? limit * 10 : limit),
+    keyGenerator: (req) => `ip:${ipKeyGenerator(req.ip)}`,
+  });
+  const porAparelho = rateLimit({
+    ...base,
+    limit,
+    skip: (req) => !macValidoDoCorpo(req),
+    keyGenerator: (req) => `dev:${ipKeyGenerator(req.ip)}|${macValidoDoCorpo(req)}${extra ? `|${hashCurto(extra(req))}` : ''}`,
+  });
+  return [porIp, porAparelho];
+}
+
+// Cartao no hotspot (POST /api/pagamentos/gerar-cartao): endpoint publico que cobra na conta MP da empresa.
+// Sem teto proprio serve para "testar cartoes" em massa.
 const cartaoHotspotLimiters = [
-  falhasCartao(10, (req) => `ip:${ipKeyGenerator(req.ip)}`),
-  falhasCartao(5, (req) => `dev:${hashCurto(req.body?.mac)}|${hashCurto(req.body?.cpf || req.body?.identification_number)}`),
+  ...falhasPorIpEAparelho({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    extra: (req) => req.body?.cpf || req.body?.identification_number,
+    handler: jsonHandler('Muitas tentativas de pagamento com cartao. Aguarde alguns minutos ou pague com PIX.'),
+  }),
 ];
 
-// Resgate de voucher (POST /api/voucher-portal/resgatar): conta so as FALHAS (codigo errado/usado = 4xx)
-// por IP e por aparelho (MAC), contra forca bruta de codigos.
-const falhasVoucher = (limit, keyGenerator) => rateLimit({
+// Resgate de voucher (POST /api/voucher-portal/resgatar): contra forca bruta de codigos. A chave do aparelho
+// inclui o IP: so o MAC deixaria qualquer um travar a vitima girando o MAC dela.
+const voucherFalhasLimiters = falhasPorIpEAparelho({
   windowMs: 15 * 60 * 1000,
-  limit,
-  skipSuccessfulRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator,
+  limit: 8,
   handler: jsonHandler('Muitas tentativas de voucher. Aguarde alguns minutos.'),
 });
-const voucherFalhasLimiters = [
-  falhasVoucher(20, (req) => `ip:${ipKeyGenerator(req.ip)}`),
-  falhasVoucher(8, (req) => `dev:${hashCurto(req.body?.mac)}`),
-];
 
-// Cupom de desconto (validar / gerar PIX): conta so as FALHAS (codigo errado = 4xx) por IP, contra forca bruta de codigos.
-const cupomFalhasLimiter = rateLimit({
+// Cupom de desconto (validar / gerar PIX): contra forca bruta de codigos.
+const cupomFalhasLimiter = encadearFalhas(falhasPorIpEAparelho({
   windowMs: 15 * 60 * 1000,
   limit: 30,
-  skipSuccessfulRequests: true,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req) => `cupom:${ipKeyGenerator(req.ip)}`,
   handler: jsonHandler('Muitas tentativas. Aguarde alguns minutos.'),
-});
+}));
+function encadearFalhas(lista) {
+  return (req, res, next) => {
+    let i = 0;
+    const passo = (err) => (err || i >= lista.length ? next(err) : lista[i++](req, res, passo));
+    passo();
+  };
+}
 
 // Registro de empresa: evita criacao em massa.
 const registroLimiter = rateLimit({

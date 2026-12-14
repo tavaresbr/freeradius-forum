@@ -70,14 +70,13 @@ function hostDeLoginDoContexto(ctx) {
  * O /hotspot/redirect e' publico e hostPermitidoGateway aceita qualquer IP privado: alguem na mesma rede
  * poderia gravar o PROPRIO `target` para o MAC da vitima (o MAC e' visivel no ar) e receber o usuario e a
  * senha no login final. Trava: contexto recente (30 min) com host de login diferente NAO e' sobrescrito
- * (vale o primeiro) — salvo se o novo host e' o do proprio equipamento cadastrado (ip, vpn_ip ou
+ * (vale o primeiro; contexto novo sem host tambem nao apaga um recente com host) — salvo se o novo host e' o do proprio equipamento cadastrado (ip, vpn_ip ou
  * controller_url), que sempre e' aceito. Mesmo host (ou sem host) atualiza normalmente. Erro = nao trava.
  * @returns {Promise<boolean>} true = manter o contexto atual (nao gravar)
  */
 async function contextoRecenteTravado(portalCtx, mikrotikId, macKey) {
   try {
     const hostNovo = hostDeLoginDoContexto(portalCtx);
-    if (!hostNovo) return false;
     const [[atual]] = await db.query(
       `SELECT contexto FROM portal_contexts WHERE mikrotik_id = ? AND mac = ?
           AND atualizado_em >= DATE_SUB(NOW(), INTERVAL ${CONTEXTO_TRAVA_MINUTOS} MINUTE) LIMIT 1`,
@@ -87,6 +86,9 @@ async function contextoRecenteTravado(portalCtx, mikrotikId, macKey) {
     const ctxAtual = typeof atual.contexto === "string" ? JSON.parse(atual.contexto) : atual.contexto;
     const hostAtual = hostDeLoginDoContexto(ctxAtual);
     if (!hostAtual || hostAtual === hostNovo) return false;
+    // Contexto novo SEM host de login nao pode apagar um recente que tem host (o bom); so o host
+    // do proprio equipamento (abaixo) troca um host por outro.
+    if (!hostNovo) return true;
     const [[gw]] = await db.query("SELECT ip, vpn_ip, controller_url FROM mikrotiks WHERE id = ?", [mikrotikId]);
     const doEquipamento = gw && [gw.ip, gw.vpn_ip, gw.controller_url].some((c) => c && hostDe(c) === hostNovo);
     return !doEquipamento;

@@ -26,13 +26,15 @@ const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_
 /** Conversas esperando ha pelo menos `minutos`, ainda nao avisadas. @returns {Promise<{id, nome, telefone, desde: Date}[]>} */
 async function esperando(empresaId, minutos) {
   const temAuto = await temColuna("whatsapp_mensagens", "automatica");
+  // So `out` HUMANO encerra a espera: resposta automatica/IA/chatbot (automatica = 1) nao conta como atendimento.
+  // Sem a coluna (migration 052) qualquer `out` encerra, como antes.
   const humano = temAuto ? "AND o.automatica = 0" : "";
   const [a] = await db.query(
     `SELECT c.id, c.nome, c.telefone, x.desde
        FROM whatsapp_conversas c
        JOIN (SELECT m.conversa_id, MIN(m.criado_em) AS desde FROM whatsapp_mensagens m
               WHERE m.empresa_id = ? AND m.direcao = 'in' AND m.criado_em >= DATE_SUB(NOW(), INTERVAL ${JANELA_H} HOUR)
-                AND m.id > COALESCE((SELECT MAX(o.id) FROM whatsapp_mensagens o WHERE o.conversa_id = m.conversa_id AND o.empresa_id = m.empresa_id AND o.direcao = 'out'), 0)
+                AND m.id > COALESCE((SELECT MAX(o.id) FROM whatsapp_mensagens o WHERE o.conversa_id = m.conversa_id AND o.empresa_id = m.empresa_id AND o.direcao = 'out' ${humano}), 0)
               GROUP BY m.conversa_id) x ON x.conversa_id = c.id
       WHERE c.empresa_id = ? AND c.status = 'aberta' AND x.desde <= DATE_SUB(NOW(), INTERVAL ? MINUTE)
         AND (c.espera_avisada_em IS NULL OR c.espera_avisada_em < x.desde)

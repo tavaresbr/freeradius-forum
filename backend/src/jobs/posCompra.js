@@ -16,6 +16,10 @@ const MAX_POR_RODADA = 5;
 const JANELA_MAX_DIAS = 3;
 const INTERVALO_MS = [3000, 8000];
 
+const MAX_TENTATIVAS = 3;
+// Falhas de envio por pagamento (memoria do processo): erro transitorio (Evolution fora) devolve a reserva e tenta
+// de novo na rodada seguinte; na 3a falha o item fica como tratado (numero invalido nao e' insistido para sempre).
+const tentativas = new Map();
 let emExecucao = false;
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
@@ -74,6 +78,9 @@ async function processarEmpresa({ empresaId, pos }, dormirFn) {
     } catch (err) {
       const msg = String(erroEvolution(err)).slice(0, 500);
       await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "pos_compra", referencia_id: p.id, status: "erro", erro_msg: msg });
+      const n = (tentativas.get(p.id) || 0) + 1;
+      if (n < MAX_TENTATIVAS) { tentativas.set(p.id, n); await db.query("DELETE FROM whatsapp_pos_compra WHERE empresa_id = ? AND etapa = 'agradecimento' AND referencia_id = ?", [empresaId, p.id]).catch(() => {}); }
+      else tentativas.delete(p.id);
     }
     enviados++;
     if (enviados < MAX_POR_RODADA) await dormirFn(intervalo());
@@ -97,6 +104,7 @@ async function posCompra(opts = {}) {
 }
 
 module.exports = posCompra;
+module.exports.MAX_TENTATIVAS = MAX_TENTATIVAS;
 
 if (require.main === module) {
   posCompra().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });

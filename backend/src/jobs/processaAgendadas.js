@@ -11,6 +11,8 @@ const crypto = require("crypto");
 const LOTE = 30;
 const EXPIRA_HORAS = 24; // mensagem que nao conseguiu sair (WhatsApp desconectado) por tanto tempo vira erro
 let emExecucao = false;
+const ADIADO = Symbol("adiado");
+const MAX_LOTES = 10; // lotes por rodada ao pular agendadas adiadas (empresa/numero desconectado)
 
 async function fechar(id, status, erro = null) {
   await db.query("UPDATE whatsapp_agendadas SET status = ?, erro = ?, processado_em = NOW() WHERE id = ?", [status, erro, id]);
@@ -24,11 +26,25 @@ async function processarUma(ag, cacheEmpresa) {
   }
   if (!estado.recurso) return fechar(ag.id, "erro", "Empresa sem o recurso WhatsApp");
 
+  // Mensagem: confere a conexao do numero DA CONVERSA ANTES de reservar a linha. Empresa/numero desconectado
+  // devolve "adiado" sem tocar no status (nao fica rodando pendente->enviada->pendente) e o laco do job passa
+  // a procurar outras agendadas, sem deixar uma empresa desconectada ocupar o lote das demais.
+  const [[conversa]] = await db.query("SELECT * FROM whatsapp_conversas WHERE id = ? AND empresa_id = ?", [ag.conversa_id, ag.empresa_id]);
+  if (conversa && ag.tipo !== "lembrete") {
+    const numeroId = Number(conversa.numero_id) || 0;
+    const chave = `${ag.empresa_id}:${numeroId}`;
+    if (estado[chave] === undefined) estado[chave] = await instanciaConectada(ag.empresa_id, numeroId);
+    if (!estado[chave]) {
+      const atrasada = Date.now() - new Date(ag.enviar_em).getTime() > EXPIRA_HORAS * 3600 * 1000;
+      if (atrasada) return fechar(ag.id, "erro", "WhatsApp desconectado: a mensagem não foi enviada");
+      return ADIADO;
+    }
+  }
+
   // Reserva a linha (outra rodada/processo nao a pega de novo)
   const [claim] = await db.query("UPDATE whatsapp_agendadas SET status = 'enviada', processado_em = NOW() WHERE id = ? AND status = 'pendente'", [ag.id]);
   if (!claim.affectedRows) return;
 
-  const [[conversa]] = await db.query("SELECT * FROM whatsapp_conversas WHERE id = ? AND empresa_id = ?", [ag.conversa_id, ag.empresa_id]);
   if (!conversa) return fechar(ag.id, "erro", "Conversa não existe mais");
 
   if (ag.tipo === "lembrete") {
@@ -56,17 +72,6 @@ async function processarUma(ag, cacheEmpresa) {
     return fechar(ag.id, "cancelada", "Contato na lista Não perturbe");
   }
 
-  // Conexao conferida pelo numero DA CONVERSA (0 = principal), com cache por empresa+numero
-  const numeroId = Number(conversa.numero_id) || 0;
-  const chave = `${ag.empresa_id}:${numeroId}`;
-  if (estado[chave] === undefined) estado[chave] = await instanciaConectada(ag.empresa_id, numeroId);
-  if (!estado[chave]) {
-    // Desconectado: devolve para a fila e tenta na proxima rodada (ate EXPIRA_HORAS)
-    const atrasada = Date.now() - new Date(ag.enviar_em).getTime() > EXPIRA_HORAS * 3600 * 1000;
-    if (atrasada) return fechar(ag.id, "erro", "WhatsApp desconectado: a mensagem não foi enviada");
-    await db.query("UPDATE whatsapp_agendadas SET status = 'pendente', processado_em = NULL WHERE id = ?", [ag.id]);
-    return;
-  }
   try {
     await svc.enviarTexto(ag.empresa_id, ag.admin_id || null, conversa, ag.texto || "");
   } catch (err) {
@@ -78,14 +83,20 @@ async function processaAgendadas() {
   if (emExecucao) return;
   emExecucao = true;
   try {
-    const [pend] = await db.query(
-      `SELECT id, empresa_id, conversa_id, tipo, texto, enviar_em, criado_em, admin_id FROM whatsapp_agendadas
-        WHERE status = 'pendente' AND enviar_em <= NOW() ORDER BY enviar_em LIMIT ${LOTE}`
-    );
     const cache = new Map();
-    for (const ag of pend) {
-      try { await processarUma(ag, cache); }
-      catch (err) { console.error(`[agendadas] ${ag.id}:`, err.message); await fechar(ag.id, "erro", String(err.message).slice(0, 250)).catch(() => {}); }
+    const adiados = []; // ids ja vistos como adiados NESTA rodada: o proximo lote os pula
+    for (let lote = 0; lote < MAX_LOTES; lote++) {
+      const exclusao = adiados.length ? `AND id NOT IN (${adiados.map(() => "?").join(",")})` : "";
+      const [pend] = await db.query(
+        `SELECT id, empresa_id, conversa_id, tipo, texto, enviar_em, criado_em, admin_id FROM whatsapp_agendadas
+          WHERE status = 'pendente' AND enviar_em <= NOW() ${exclusao} ORDER BY enviar_em LIMIT ${LOTE}`,
+        adiados
+      );
+      for (const ag of pend) {
+        try { if ((await processarUma(ag, cache)) === ADIADO) adiados.push(ag.id); }
+        catch (err) { console.error(`[agendadas] ${ag.id}:`, err.message); await fechar(ag.id, "erro", String(err.message).slice(0, 250)).catch(() => {}); }
+      }
+      if (pend.length < LOTE) break; // acabaram as pendentes alcancaveis
     }
   } catch (err) {
     if (err.code !== "ER_NO_SUCH_TABLE") throw err; // migration 052 ainda nao rodou: nada a fazer

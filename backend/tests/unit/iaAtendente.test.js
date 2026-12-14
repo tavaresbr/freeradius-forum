@@ -37,7 +37,7 @@ const AGORA = new Date('2026-10-29T15:00:00Z');
 const texto = (t) => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: t }], usage: { input_tokens: 10, output_tokens: 5 } });
 const usa = (nome, input = {}) => ({ stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `t_${nome}`, name: nome, input }], usage: { input_tokens: 10, output_tokens: 5 } });
 
-function montar({ ia = {}, auto: automacao = {}, conv = {}, respostas = [], recurso = true, chave = true, humano = 0, usoIa = 0, reserva = true, optout = false, historico } = {}) {
+function montar({ ia = {}, auto: automacao = {}, conv = {}, respostas = [], recurso = true, chave = true, humano = 0, usoIa = 0, reserva = true, optout = false, historico, confirmado = true, falhaEnvio = false } = {}) {
   limpar();
   const enviados = [];
   const uso = { reservar: 0, devolver: 0, tokens: [] };
@@ -62,10 +62,10 @@ function montar({ ia = {}, auto: automacao = {}, conv = {}, respostas = [], recu
       'src/utils/assinatura.js': { temRecurso: async () => recurso, obterStatus: async () => ({ ia_respostas_mes: 100 }) },
       'src/utils/naoPerturbe.js': { estaBloqueado: async () => optout },
       'src/utils/telefoneBusca.js': { exprTelefoneFim10: async () => 'x' },
-      'src/utils/leadUtils.js': { verificarSaldoRadius: async (u) => (/^e\d+_12345678909$/.test(u) ? { existe: true, temSaldo: true, tempoRestante: 1500 } : { existe: false }) },
+      'src/utils/leadUtils.js': { cpfConfirmado: async () => confirmado, verificarSaldoRadius: async (u) => (/^e\d+_12345678909$/.test(u) ? { existe: true, temSaldo: true, tempoRestante: 1500 } : { existe: false }) },
       'src/utils/linkPlanos.js': { linkPlanosDoCliente: async () => 'https://portal.exemplo.com/planos-cliente?x=1' },
       'src/services/iaUso.js': { reservar: async () => { uso.reservar += 1; return reserva; }, devolver: async () => { uso.devolver += 1; }, registrarTokens: async (...a) => uso.tokens.push(a) },
-      'src/services/whatsappAtendimento.js': { enviarTexto: async (...a) => { enviados.push(a); } },
+      'src/services/whatsappAtendimento.js': { enviarTexto: async (...a) => { if (falhaEnvio) throw new Error('evolution fora'); enviados.push(a); } },
     },
   });
   const fila = [...respostas];
@@ -221,4 +221,25 @@ test('Testar: simula sem enviar, sem reservar cota e com dados de exemplo; GET/P
   await ctl.salvarIaAtendente(criarReq({ empresa_id: 7, body: { ativo: false, quando: 'sempre', limite_por_conversa_hora: 3 } }), res);
   assert.strictEqual(res.statusCode, 200); // desligar sempre pode
   void c;
+});
+
+test('ferramentas: CPF do lead da conversa NAO confirmado => saldo/pagamento nao saem e o link e generico', async () => {
+  const { mod, enviados, chamadas, db } = montar({ confirmado: false, respostas: [usa('consultar_saldo'), usa('ver_ultimo_pagamento'), usa('link_planos'), texto('Vou te passar para um atendente.')] });
+  const r = await mod.processar(7, 5, msg('quanto tempo tenho?'), AGORA);
+  assert.strictEqual(r.motivo, 'respondida');
+  assert.strictEqual(enviados.length, 1);
+  const todos = JSON.stringify(chamadas.at(-1).messages);
+  assert.match(todos, /nao_localizado/);
+  assert.ok(!/minutos_restantes|Plano 1h/.test(todos));
+  assert.ok(!db.calls.some((c) => /FROM pagamentos p/.test(c.sql)));
+});
+
+test('excecao depois da reserva da cota devolve a cota e propaga o erro', async () => {
+  const t = montar({ respostas: [texto('ok')] });
+  // quebra a leitura do historico (logo apos a reserva)
+  const antes = t.db.query;
+  t.db.query = async (sql, ...r) => { if (/SELECT direcao, texto FROM whatsapp_mensagens/.test(sql)) throw new Error('db caiu'); return antes(sql, ...r); };
+  await assert.rejects(() => t.mod.processar(7, 5, msg('oi'), AGORA), /db caiu/);
+  assert.strictEqual(t.uso.reservar, 1);
+  assert.strictEqual(t.uso.devolver, 1);
 });

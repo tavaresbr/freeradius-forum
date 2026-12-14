@@ -11,6 +11,7 @@ const { linhasWifi } = require('../utils/wifiScript');
 const { comTrava } = require('../utils/limitePlano');
 const { obterStatus, tabelaInexistente } = require('../utils/assinatura');
 const { ehDonoPlataforma } = require('../utils/donoPlataforma');
+const { subredeVpn } = require('../utils/vpnIp');
 
 const FOLGA_PEERS = 2;      // peers alem dos equipamentos do plano (o peer nasce antes do equipamento)
 const TETO_PEERS_ILIMITADO = 50;
@@ -168,7 +169,7 @@ exports.getVpnStatus = async (req, res) => {
          publicKey: serverPublicKey,
          address: serverAddress,
          endpoint: endpoint,
-         subNet: "10.8.0.0/24"
+         subNet: `${subredeVpn().base}/${subredeVpn().prefixo}`
        }
     });
 
@@ -183,7 +184,7 @@ exports.getVpnStatus = async (req, res) => {
  * Cada peer e' um cliente WireGuard real (chave privada, IP da VPN): sem teto uma empresa enche a faixa 10.8.0.0/24.
  * @returns {Promise<null | {status:number, message:string}>} null = pode criar
  */
-async function conferirLimitePeers(req) {
+async function conferirLimitePeers(req, { depois = false } = {}) {
   if (req.user && req.user.role === 'super_admin' && (await ehDonoPlataforma(req.user.id, req.user.role).catch(() => false))) return null;
   let limite = TETO_PEERS_ILIMITADO;
   try {
@@ -196,11 +197,18 @@ async function conferirLimitePeers(req) {
     }
   }
   const [[{ n }]] = await db.execute('SELECT COUNT(*) AS n FROM empresa_vpn_peers WHERE empresa_id = ?', [req.empresa_id]);
-  if (Number(n) >= limite) {
+  // `depois`: reconferencia apos criar (o peer novo ja esta na contagem), entao so passa se n > limite.
+  if (depois ? Number(n) > limite : Number(n) >= limite) {
     return { status: 403, message: `Limite de peers da VPN atingido (${limite}). Remova peers sem uso ou faça upgrade da assinatura.` };
   }
   return null;
 }
+
+// Nome do peer vai para o wg0.conf do wg-easy (comentario "# Client: <nome>"): so letras, numeros, espaco,
+// ponto, hifen e sublinhado, sem quebra de linha nem colchetes (injecao de [Peer]/chaves no arquivo).
+const NOME_PEER_RE = /^[\p{L}\p{N} ._-]{1,60}$/u;
+const nomePeerValido = (nome) => typeof nome === "string" && NOME_PEER_RE.test(nome);
+const MSG_NOME_PEER = "Nome do peer inválido: use de 1 a 60 caracteres entre letras, números, espaço, ponto, hífen e sublinhado.";
 
 exports.createClient = async (req, res) => {
   // Serializa por empresa: contar + criar no wg-easy + gravar nao pode rodar em paralelo (furava o limite).
@@ -210,8 +218,8 @@ exports.createClient = async (req, res) => {
 const criarClienteSerializado = async (req, res) => {
   try {
     const nome = String(req.body && req.body.name != null ? req.body.name : "").trim();
-    if (typeof (req.body && req.body.name) !== "string" || !nome || nome.length > 60) {
-      return res.status(400).json({ message: "Nome do peer inválido" });
+    if (typeof (req.body && req.body.name) !== "string" || !nomePeerValido(nome)) {
+      return res.status(400).json({ message: MSG_NOME_PEER });
     }
     // Tipo do equipamento (assistente "Adicionar Equipamento" ja o seleciona ao clicar no peer).
     const tipoBruto = req.body && req.body.tipo;
@@ -248,6 +256,15 @@ const criarClienteSerializado = async (req, res) => {
       );
     }
 
+    // Reconferencia depois de criar (a trava acima vale so neste processo; varios processos PM2 podem ter
+    // passado juntos pela 1a checagem): se estourou o limite, desfaz o peer recem-criado.
+    const excedeu = await conferirLimitePeers(req, { depois: true });
+    if (excedeu) {
+      try { await makeRequest('DELETE', `/api/wireguard/client/${novo.id}`); } catch (e) { console.error("Erro ao desfazer peer excedente:", e.message); }
+      await db.execute("DELETE FROM empresa_vpn_peers WHERE wg_client_id = ? AND empresa_id = ?", [novo.id, req.empresa_id]);
+      return res.status(excedeu.status).json({ message: excedeu.message });
+    }
+
     // O front usa o id para pedir o script (o nome tecnico nao e o digitado).
     res.json({ ...(client && typeof client === "object" ? client : {}), id: novo.id, name: nome, tipo });
   } catch (err) {
@@ -263,8 +280,8 @@ exports.renameClient = async (req, res) => {
     const { id } = req.params;
     const bruto = req.body && req.body.name;
     const nome = typeof bruto === "string" ? bruto.trim() : "";
-    if (!nome || nome.length > 60) {
-      return res.status(400).json({ message: "Nome do peer inválido (1 a 60 caracteres)" });
+    if (!nomePeerValido(nome)) {
+      return res.status(400).json({ message: MSG_NOME_PEER });
     }
     const tipoBruto = req.body && req.body.tipo;
     if (tipoBruto != null && (typeof tipoBruto !== "string" || !TIPOS_GATEWAY.includes(tipoBruto))) {

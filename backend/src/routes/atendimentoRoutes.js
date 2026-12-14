@@ -81,7 +81,7 @@ router.get("/grupos", grp.listar);
 router.get("/grupos/:jid/previa", grp.previa);
 // exporta telefones de terceiros: como a exportacao da base de clientes (Administrador + recurso `exportacao`)
 router.get("/grupos/:jid/membros/export", cfg, exigeRecurso("exportacao"), grp.exportar);
-router.post("/grupos/:jid/importar", novaConversaLimiter, grp.importar);
+router.post("/grupos/:jid/importar", cfg, novaConversaLimiter, grp.importar);
 router.post("/conversas", novaConversaLimiter, x.novaConversa);
 router.post("/conversas/:id/notas", x.criarNota);
 router.put("/conversas/:id/etiquetas", x.definirEtiquetasDaConversa);

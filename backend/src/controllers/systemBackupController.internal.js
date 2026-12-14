@@ -34,19 +34,29 @@ function executar(cmd, args, opts = {}) {
     const fechar = () => { if (entrada !== null) { try { fs.closeSync(entrada); } catch {} entrada = null; } };
     let filho;
     try {
-      filho = childProcess.spawn(comando, argv, { cwd: opts.cwd, env: opts.env || process.env, stdio });
+      // detached: o filho vira lider de um grupo proprio, para matarmos tambem os netos
+      // (npm run build deixa vite/node segurando o pipe). Sem unref: o pai continua dono dele.
+      filho = childProcess.spawn(comando, argv, { cwd: opts.cwd, env: opts.env || process.env, stdio, detached: true });
     } catch (e) { fechar(); return reject(e); }
     let stderr = "";
     let stdout = "";
-    let expirou = false;
     let terminou = false;
     const junta = (atual, d) => (atual + d).slice(-MAX_SAIDA);
     if (filho.stdout) filho.stdout.on("data", (d) => { stdout = junta(stdout, d); });
     if (filho.stderr) filho.stderr.on("data", (d) => { stderr = junta(stderr, d); });
-    const timer = setTimeout(() => {
-      expirou = true;
-      try { filho.kill("SIGKILL"); } catch {}
-    }, timeout);
+    const soltarPipes = () => {
+      for (const s of [filho.stdout, filho.stderr, filho.stdin]) {
+        try { if (s && typeof s.destroy === "function") s.destroy(); } catch {}
+      }
+    };
+    const matarGrupo = () => {
+      try {
+        if (filho.pid) process.kill(-filho.pid, "SIGKILL");
+        else filho.kill("SIGKILL");
+      } catch {
+        try { filho.kill("SIGKILL"); } catch {}
+      }
+    };
     const fim = (err) => {
       if (terminou) return;
       terminou = true;
@@ -55,13 +65,16 @@ function executar(cmd, args, opts = {}) {
       if (err) return reject(err);
       resolve({ stdout, stderr });
     };
+    const timer = setTimeout(() => {
+      if (terminou) return;
+      matarGrupo();
+      soltarPipes(); // nao espera o "close": netos podem segurar o pipe
+      const e = new Error(`${cmd} excedeu o tempo limite de ${Math.round(timeout / 1000)}s`);
+      e.code = "ETIMEDOUT";
+      fim(e);
+    }, timeout);
     filho.on("error", (e) => fim(e));
     filho.on("close", (code, signal) => {
-      if (expirou) {
-        const e = new Error(`${cmd} excedeu o tempo limite de ${Math.round(timeout / 1000)}s`);
-        e.code = "ETIMEDOUT";
-        return fim(e);
-      }
       if (code !== 0) {
         const e = new Error(`${cmd} terminou com codigo ${code ?? signal}: ${String(stderr).trim().slice(-500)}`);
         e.code = code;
@@ -71,6 +84,18 @@ function executar(cmd, args, opts = {}) {
     });
   });
 }
+
+// Trava unica: apply de atualizacao e restore de backup nunca rodam ao mesmo tempo.
+let travaAtual = null;
+function tomarTrava(nome) {
+  if (travaAtual) return { ok: false, emAndamento: travaAtual };
+  travaAtual = nome;
+  return { ok: true };
+}
+function liberarTrava(nome) {
+  if (travaAtual === nome) travaAtual = null;
+}
+function travaEmAndamento() { return travaAtual; }
 
 const MODO_DIR = 0o700;
 const MODO_ARQ = 0o600;
@@ -167,4 +192,4 @@ async function criarBackupInterno(updateId, tipo) {
   };
 }
 
-module.exports = { criarBackupInterno, executar, BACKUPS_DIR, PROJECT_ROOT };
+module.exports = { criarBackupInterno, executar, tomarTrava, liberarTrava, travaEmAndamento, BACKUPS_DIR, PROJECT_ROOT };

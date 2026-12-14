@@ -1,4 +1,17 @@
 require('dotenv').config()
+// JWT_SECRET fraco permite forjar token de qualquer admin: em producao nao sobe; fora dela so avisa.
+{
+  const segredo = process.env.JWT_SECRET
+  const fraco = !segredo || segredo.length < 32 || segredo === 'segredo_super_secreto'
+  if (fraco) {
+    const msg = 'JWT_SECRET ausente, com menos de 32 caracteres ou igual ao valor de exemplo. Defina um segredo longo e aleatorio no backend/.env.'
+    if (process.env.NODE_ENV === 'production') {
+      console.error('[seguranca] ' + msg + ' Encerrando.')
+      process.exit(1)
+    }
+    console.warn('[seguranca] ' + msg)
+  }
+}
 const express = require('express')
 const cors = require('cors')
 const helmet = require('helmet')
@@ -14,8 +27,7 @@ app.set('trust proxy', 1)
 // roteador (VPN caiu, roteador reiniciou): sao esperados e nao justificam derrubar o painel inteiro.
 const { erroDeSocketRouterOS } = require('./src/utils/conexaoRouterOS')
 function erroNaoFatalRouterOS(err) {
-  if (!err) return false
-  if (err.errno === 'UNKNOWNREPLY' || (err.message && String(err.message).includes('!empty'))) return true
+  // Estrito: so se o stack e' da node-routeros (erroDeSocketRouterOS exige isso).
   return erroDeSocketRouterOS(err)
 }
 process.on('uncaughtException', (err) => {
@@ -688,8 +700,13 @@ cron.schedule('*/5 * * * *', () => {
 // Sincronizar nomes dos APs via API do controller Omada (gateways com API de
 // captura configurada em Ações → API Omada) a cada 6 horas
 const { sincronizarTodosOmada } = require('./src/services/omadaApNames');
+let omadaEmExecucao = false;  // trava: controller lento nao empilha rodadas
 cron.schedule('20 */6 * * *', () => {
-  sincronizarTodosOmada().catch(err => console.error('[CRON] Erro sincronizarTodosOmada:', err));
+  if (omadaEmExecucao) return;
+  omadaEmExecucao = true;
+  sincronizarTodosOmada()
+    .catch(err => console.error('[CRON] Erro sincronizarTodosOmada:', err))
+    .finally(() => { omadaEmExecucao = false; });
 });
 
 // Fechar sessoes orfas do radacct a cada 5 minutos (destrava Simultaneous-Use=1)
@@ -808,11 +825,16 @@ app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   const status = err && (err.status || err.statusCode);
   if (status === 400 || (err && err.type === 'entity.parse.failed')) return res.status(400).json({ message: 'Requisição inválida' });
+  if (status === 404) return res.status(404).json({ message: 'Não encontrado' });
   if (status === 413 || (err && err.type === 'entity.too.large')) return res.status(413).json({ message: 'Requisição grande demais' });
   console.error('[erro-nao-tratado]', req.method, req.path, err && err.message);
   res.status(500).json({ message: 'Erro interno' });
 });
 
-app.listen(process.env.PORT || 3001, () => {
-  console.log(`API rodando na porta ${process.env.PORT || 3001}`)
-})
+// LISTEN_HOST (ex.: 127.0.0.1) restringe a interface; sem ele escuta em todas, como sempre (Docker/Traefik).
+const listenHost = process.env.LISTEN_HOST && String(process.env.LISTEN_HOST).trim()
+const aoSubir = () => {
+  console.log(`API rodando na porta ${process.env.PORT || 3001}${listenHost ? ' em ' + listenHost : ''}`)
+}
+if (listenHost) app.listen(process.env.PORT || 3001, listenHost, aoSubir)
+else app.listen(process.env.PORT || 3001, aoSubir)

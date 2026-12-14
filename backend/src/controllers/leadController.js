@@ -457,10 +457,11 @@ exports.listarLeads = async (req, res) => {
     const { where, params } = filtrosLeads(req);
     const query = `SELECT ${COLUNAS_LISTA} FROM leads WHERE ${where} ORDER BY criado_em DESC, id DESC`;
 
-    // Paginacao opcional: sem `limit` = comportamento antigo (array completo); com `limit` = { itens, total, ... }
-    const limit = Math.min(parseInt(req.query.limit, 10) || 0, 1000);
+    // Paginacao opcional: sem `limit` = array com no maximo 500 linhas; com `limit` (max 200) = { itens, total, ... }.
+    // Nenhuma listagem devolve a base inteira (CPF/RG/endereco): quem precisa de tudo usa a exportacao.
+    const limit = Math.min(parseInt(req.query.limit, 10) || 0, 200);
     if (limit <= 0) {
-      const [rows] = await db.query(query, params);
+      const [rows] = await db.query(`${query} LIMIT 500`, params);
       return res.json(rows);
     }
     const pagina = Math.max(parseInt(req.query.page, 10) || 1, 1);

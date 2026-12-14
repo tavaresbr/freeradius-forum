@@ -72,7 +72,7 @@ test('resolverCupom: exige CPF valido (direto ou pelo cliente_id da empresa) e c
     if (/INFORMATION_SCHEMA/.test(sql)) return [[{ n: 1 }]];
     if (/FROM cupons/.test(sql)) return [[CUPOM]];
     if (/FROM leads WHERE id = \? AND empresa_id = \?/.test(sql)) return [lead];
-    if (/FROM pagamentos WHERE empresa_id = \? AND cupom_id/.test(sql)) { reuso = { sql, params }; return [[]]; }
+    if (/FROM pagamentos WHERE empresa_id = \? AND cupom_id = \? AND status IN/.test(sql)) { reuso = { sql, params }; return [[]]; }
   });
   const mod = carregar('src/utils/cupons.js', { db });
   const base = { empresaId: 5, plano: PLANO, codigo: 'OLA10' };
@@ -94,7 +94,7 @@ test('resolverCupom: exige CPF valido (direto ou pelo cliente_id da empresa) e c
   const db2 = criarDb(async (sql) => {
     if (/INFORMATION_SCHEMA/.test(sql)) return [[{ n: 1 }]];
     if (/FROM cupons/.test(sql)) return [[CUPOM]];
-    if (/FROM pagamentos WHERE empresa_id = \? AND cupom_id/.test(sql)) return [[{ id: 1 }]];
+    if (/FROM pagamentos WHERE empresa_id = \? AND cupom_id = \? AND status IN/.test(sql)) return [[{ id: 1 }]];
   });
   const mod2 = carregar('src/utils/cupons.js', { db: db2 });
   assert.deepStrictEqual(await mod2.resolverCupom({ ...base, cpf: '52998224725', mac: 'aa:bb:cc:dd:ee:ff' }), { ok: false });
@@ -241,4 +241,49 @@ test('publico: validar so devolve valores (nada gravado) e responde igual para q
   res = criarRes();
   await ctrl.validarPublico(criarReq({ body: { plano_id: 'x', codigo: 'nada' } }), res);
   assert.deepStrictEqual([res.statusCode, res.body.message], [400, cup.MSG_INVALIDO]);
+});
+
+test('resolverCupom: PIX aguardando (<30 min) de OUTRO CPF no mesmo MAC bloqueia; sem MAC ou mesmo CPF nao consulta', async () => {
+  limparSrc();
+  let aberto = null;
+  let emAberto = [];
+  const db = criarDb(async (sql, params) => {
+    if (/INFORMATION_SCHEMA/.test(sql)) return [[{ n: 1 }]];
+    if (/FROM cupons/.test(sql)) return [[CUPOM]];
+    if (/status = 'aguardando'/.test(sql)) { aberto = { sql, params }; return [emAberto]; }
+    if (/FROM pagamentos WHERE empresa_id = \? AND cupom_id = \? AND status IN/.test(sql)) return [[]];
+  });
+  const mod = carregar('src/utils/cupons.js', { db });
+  const base = { empresaId: 5, plano: PLANO, codigo: 'OLA10', cpf: '52998224725' };
+  // sem MAC valido: nao ha como ligar o aguardando a um aparelho
+  assert.strictEqual((await mod.resolverCupom(base)).ok, true);
+  assert.strictEqual(aberto, null);
+  // com MAC e sem pagamento em aberto de outro CPF: segue
+  assert.strictEqual((await mod.resolverCupom({ ...base, mac: 'AA:BB:CC:DD:EE:FF' })).ok, true);
+  assert.match(aberto.sql, /INTERVAL 30 MINUTE/);
+  assert.match(aberto.sql, /<> \?/); // so OUTRO CPF: quem regenera o proprio PIX nao e barrado
+  assert.deepStrictEqual(aberto.params, [5, 3, 'aabbccddeeff', '52998224725']);
+  // outro CPF com PIX aguardando no mesmo aparelho: recusa igual a cupom invalido
+  emAberto = [{ id: 99 }];
+  assert.deepStrictEqual(await mod.resolverCupom({ ...base, mac: 'AA:BB:CC:DD:EE:FF' }), { ok: false });
+});
+
+test('registrarUsoCupom: incremento atomico respeita max_usos e nao desfaz a liberacao quando passou', async () => {
+  limparSrc();
+  let upd = null;
+  let afetadas = 0;
+  const db = criarDb(async (sql, params) => {
+    if (/INFORMATION_SCHEMA/.test(sql)) return [[{ n: 0 }]];
+    if (/SELECT empresa_id, cupom_id FROM pagamentos/.test(sql)) return [[{ empresa_id: 5, cupom_id: 3 }]];
+    if (/INSERT IGNORE INTO cupom_usos/.test(sql)) return [{ affectedRows: 1 }];
+    if (/UPDATE cupons SET usos/.test(sql)) { upd = { sql, params }; return [{ affectedRows: afetadas }]; }
+  });
+  const mod = carregar('src/utils/cupons.js', { db });
+  const un = silencia();
+  try {
+    assert.strictEqual(await mod.registrarUsoCupom(40), true);
+    assert.match(upd.sql, /max_usos IS NULL OR usos < max_usos/);
+    afetadas = 1;
+    assert.strictEqual(await mod.registrarUsoCupom(41), true);
+  } finally { un(); }
 });

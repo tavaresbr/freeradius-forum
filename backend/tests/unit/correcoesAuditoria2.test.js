@@ -12,7 +12,9 @@ const semLog = () => { const w = console.warn, e = console.error; console.warn =
 // ---------- 3. CSV seguro ----------
 test('csvSeguro: neutraliza = + - @ tab CR, dobra aspas e nao mexe em texto comum', () => {
   const { neutralizarFormula, celulaCsv, linhaCsv } = require('../../src/utils/csvSeguro');
-  for (const perigo of ['=1+1', '+55', '-2', '@SUM(A1)', '\tx', '\rx']) assert.strictEqual(neutralizarFormula(perigo), `'${perigo}`);
+  for (const perigo of ['=1+1', '+55', '-1+1', '-2x', '@SUM(A1)', '\tx', '\rx', '+55 cmd|calc']) assert.strictEqual(neutralizarFormula(perigo), `'${perigo}`);
+  // telefone puro e numero negativo puro nao sao formula: ficam como estao
+  for (const ok of ['+5593992342949', '+55 (93) 99234-2949', '-2', '-10.5']) assert.strictEqual(neutralizarFormula(ok), ok);
   assert.strictEqual(neutralizarFormula('Maria'), 'Maria');
   assert.strictEqual(neutralizarFormula(null), '');
   assert.strictEqual(neutralizarFormula(12), '12');
@@ -349,4 +351,53 @@ test('auditoria: novas regras casam e nao guardam username (CPF) como id', () =>
   }
   assert.strictEqual(classificar('GET', '/api/vouchers'), null);
   assert.strictEqual(classificar('PUT', '/api/leads/massa').acao, 'cliente.editar_massa'); // a regra de massa vem antes de /:id
+});
+
+// ---------- varredura 2026-12 (8a leva) ----------
+test('limpeza: exige confirmar = "LIMPAR" no servidor (corpo ou query)', async () => {
+  const { criarDb, carregar, criarReq, criarRes } = require('../helpers/mocks');
+  const db = criarDb(async () => [[]]);
+  const c = carregar('src/controllers/limpezaController.js', { db });
+  const sem = criarRes();
+  await c.limparPagamentos(criarReq({ empresa_id: 3, body: {}, query: {} }), sem);
+  assert.strictEqual(sem.statusCode, 400);
+  assert.strictEqual(db.calls.length, 0);
+  const errado = criarRes();
+  await c.limparLGPD(criarReq({ empresa_id: 3, body: { confirmar: 'limpar' }, query: {} }), errado);
+  assert.strictEqual(errado.statusCode, 400);
+  const ok = criarRes();
+  await c.limparPagamentos(criarReq({ empresa_id: 3, body: {}, query: { confirmar: 'LIMPAR' } }), ok);
+  assert.strictEqual(ok.statusCode, 200);
+  assert.deepStrictEqual(db.calls[0].params, [3]);
+});
+
+test('reloadRadius: falha tenta de novo 1 vez e descarregar executa o pendente na saida', async () => {
+  const { criarReloader } = require('../../src/utils/reloadRadius');
+  const timers = [];
+  let n = 0;
+  const r = criarReloader({
+    janelaMs: 0, retryMs: 30000,
+    setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer: () => {},
+    executar: async () => { n++; throw new Error('falhou'); },
+  });
+  r.pedir(); await new Promise((res) => setImmediate(res)); await new Promise((res) => setImmediate(res));
+  assert.strictEqual(n, 1);
+  assert.strictEqual(timers.length, 1);
+  assert.strictEqual(timers[0].ms, 30000, 'repete depois de 30 s');
+  timers[0].fn(); await new Promise((res) => setImmediate(res)); await new Promise((res) => setImmediate(res));
+  assert.strictEqual(n, 2);
+  assert.strictEqual(timers.length, 1, 'so uma repeticao');
+  assert.strictEqual(r._estado().pendente, false);
+
+  let sync = 0;
+  const r2 = criarReloader({
+    janelaMs: 30000, agora: () => 1000,
+    setTimer: (fn, ms) => ({ fn, ms }), clearTimer: () => {},
+    executar: async () => {}, executarSync: () => { sync++; },
+  });
+  r2.pedir(); await new Promise((res) => setImmediate(res));
+  r2.pedir(); // dentro da janela: pendente
+  assert.strictEqual(r2.descarregar(), true);
+  assert.strictEqual(sync, 1);
+  assert.strictEqual(r2.descarregar(), false, 'nada pendente');
 });

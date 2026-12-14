@@ -21,6 +21,11 @@ const { baseDe } = require('../utils/usernameRadius');
 const { validarCPF } = require('../utils/cpf');
 
 const EPOCH = '1970-01-01 00:00:00';
+const LIMITE_LOTE = 5000;
+const SORT_KEY_SQL = 'COALESCE(ra.acctupdatetime, ra.acctstoptime, ra.acctstarttime)';
+
+// Trava: uma rodada por vez (cron de 5 min + execucao manual lenta nao se atropelam).
+let emExecucao = false;
 
 // Cadastros (leads) sem AP/SSID: Omada/UniFi gravam no cadastro pelo contexto do portal, mas o MikroTik nao tem
 // contexto; o dado so aparece no radacct depois da 1a conexao (-> connection_logs). Completa SO o que esta
@@ -64,15 +69,28 @@ function cpfDoUsername(username, leadCpf) {
 }
 
 async function syncConnectionLogs() {
+  if (emExecucao) return { pulado: true };
+  emExecucao = true;
+  try {
+    return await executarSync();
+  } finally {
+    emExecucao = false;
+  }
+}
+
+async function executarSync() {
   const conn = await db.getConnection();
 
   try {
     // 1. Cursor (datetime). Auto-reparo: cria a linha se nao existir.
     const [syncRow] = await conn.execute(
-      'SELECT id, last_synced_at FROM connection_logs_sync ORDER BY id DESC LIMIT 1'
+      'SELECT id, last_synced_at, last_synced_radacctid FROM connection_logs_sync ORDER BY id DESC LIMIT 1'
     );
     let syncId;
     let cursor;
+    // Desempate do cursor: 0 = rodada normal (>= cursor, o upsert e' idempotente); > 0 so quando o lote anterior
+    // veio cheio, e entao so entram as linhas do mesmo instante com radacctid maior (sem laco infinito).
+    let cursorId = 0;
     if (syncRow.length === 0) {
       const [ins] = await conn.execute(
         'INSERT INTO connection_logs_sync (last_synced_radacctid, last_synced_at, synced_at) VALUES (0, NULL, NOW())'
@@ -83,14 +101,17 @@ async function syncConnectionLogs() {
     } else {
       syncId = syncRow[0].id;
       cursor = syncRow[0].last_synced_at || EPOCH;
+      cursorId = Number(syncRow[0].last_synced_radacctid) || 0;
     }
 
     console.log(`[syncConnectionLogs] Cursor: ${cursor}`);
 
     // 2. Sessoes (abertas OU fechadas) atualizadas apos o cursor.
     //    sortKey = COALESCE(acctupdatetime, acctstoptime, acctstarttime)
+    //    `>=` (nao `>`): linhas com o mesmo instante do cursor que ficaram de fora do LIMIT nao se perdem.
     const [rows] = await conn.execute(
       `SELECT
+        ra.radacctid,
         ra.acctuniqueid,
         ra.username,
         COALESCE(m.empresa_id, ru.empresa_id, ep.id, lm.empresa_id, apm.empresa_id) AS empresa_id,
@@ -148,10 +169,10 @@ async function syncConnectionLogs() {
          GROUP BY mac, empresa_id
       ) ll ON ll.mac COLLATE utf8mb4_unicode_ci = ra.callingstationid COLLATE utf8mb4_unicode_ci
           AND ll.empresa_id = COALESCE(m.empresa_id, ru.empresa_id, ep.id, lm.empresa_id, apm.empresa_id)
-      WHERE COALESCE(ra.acctupdatetime, ra.acctstoptime, ra.acctstarttime) > ?
-      ORDER BY sort_key ASC
-      LIMIT 5000`,
-      [cursor]
+      WHERE (${SORT_KEY_SQL} > ? OR (${SORT_KEY_SQL} = ? AND ra.radacctid > ?))
+      ORDER BY sort_key ASC, ra.radacctid ASC
+      LIMIT ${LIMITE_LOTE}`,
+      [cursor, cursor, cursorId]
     );
 
     if (rows.length === 0) {
@@ -162,6 +183,8 @@ async function syncConnectionLogs() {
     console.log(`[syncConnectionLogs] ${rows.length} sessoes para sincronizar.`);
 
     let maxCursor = cursor;
+    const loteCheio = rows.length >= LIMITE_LOTE;
+    const ultimoId = Number(rows[rows.length - 1].radacctid) || 0;
     let inseridas = 0;
     let ignoradas = 0;
     const ignoradasIds = [];
@@ -239,8 +262,8 @@ async function syncConnectionLogs() {
 
     // 3. Avanca o cursor.
     await conn.execute(
-      'UPDATE connection_logs_sync SET last_synced_at = ?, synced_at = NOW() WHERE id = ?',
-      [maxCursor, syncId]
+      'UPDATE connection_logs_sync SET last_synced_at = ?, last_synced_radacctid = ?, synced_at = NOW() WHERE id = ?',
+      [maxCursor, loteCheio ? ultimoId : 0, syncId]
     );
 
     const leadsAtualizados = await completarApDosLeads(conn);

@@ -14,7 +14,7 @@ test('atendimentoRoutes: rotas de configuracao/envio em massa passam por checkPe
   assert.match(src, /const cfg = checkPermissao\("configuracoes"\)/);
   const linhas = src.split('\n').filter((l) => /^router\.(get|put|post|delete)\(/.test(l));
   const comCfg = (l) => /^router\.\w+\("[^"]+", cfg,/.test(l);
-  const restritos = ['/automacao', '/chatbot', '/alerta-espera', '/ia-atendente', '/pos-compra', '/renovacao', '/aviso-expiracao', '/nao-perturbe', '/manutencoes', '/alertas-tecnicos', '/indicacoes', '/respostas-rapidas/padrao', '/grupos/:jid/membros/export'];
+  const restritos = ['/automacao', '/chatbot', '/alerta-espera', '/ia-atendente', '/pos-compra', '/renovacao', '/aviso-expiracao', '/nao-perturbe', '/manutencoes', '/alertas-tecnicos', '/indicacoes', '/respostas-rapidas/padrao', '/grupos/:jid/membros/export', '/grupos/:jid/importar'];
   for (const l of linhas) {
     const rota = /\("([^"]+)"/.exec(l)[1];
     const deveRestringir = restritos.some((r) => rota === r || rota.startsWith(r + '/'));
@@ -206,4 +206,44 @@ test('tenant: papel rebaixado no banco vale antes de o token vencer; sem papel c
   const req2 = criarReq({ user: { id: 22, role: 'manager', empresa_id: 5 } });
   await tenant2(req2, criarRes(), () => {});
   assert.strictEqual(req2.user.role, 'manager');
+});
+
+// ---- 8a leva: admin role, vincularAdmin, vpnIp, wireguard nome, portal upload ----
+test('atualizarAdmin: role desconhecida = 400; promover a super_admin exige dono da plataforma', async () => {
+  const src = lerSrc('src/controllers/adminController.js');
+  assert.match(src, /hasOwnProperty\.call\(ROLE_RANK, role\)/);
+  assert.match(src, /Apenas o dono da plataforma pode promover a super admin/);
+  const emp = lerSrc('src/controllers/empresaController.js');
+  assert.match(emp, /Role inválida/);
+});
+
+test('vpnIp: sub-rede lida do compose (WG_DEFAULT_ADDRESS) com fallback 10.8.0.0/24', () => {
+  const { ipNaVpn, subredeVpn } = require('../../src/utils/vpnIp');
+  assert.deepStrictEqual(subredeVpn(), { base: '10.8.0.0', prefixo: 24 });
+  assert.strictEqual(ipNaVpn('10.9.0.5', { base: '10.9.0.0', prefixo: 24 }), true);
+  assert.strictEqual(ipNaVpn('10.8.0.5', { base: '10.9.0.0', prefixo: 24 }), false);
+});
+
+test('wireguard: nome do peer so com letras, numeros, espaco, ponto, hifen e sublinhado', async () => {
+  const { criarDb, criarReq, criarRes } = require('../helpers/mocks');
+  const wg = carregar('src/controllers/wireguardController.js', { db: criarDb(async () => [[]]) });
+  for (const ruim of ['a\n[Peer]', 'x]y', 'nome[1]', '', 'a'.repeat(61), 'a;b', 'a#b']) {
+    const res = criarRes();
+    await wg.createClient(criarReq({ empresa_id: 7, user: { role: 'owner' }, body: { name: ruim } }), res);
+    assert.strictEqual(res.statusCode, 400, JSON.stringify(ruim));
+    const res2 = criarRes();
+    await wg.renameClient(criarReq({ empresa_id: 7, params: { id: 'x' }, body: { name: ruim } }), res2);
+    assert.strictEqual(res2.statusCode, 400, JSON.stringify(ruim));
+  }
+});
+
+test('portalRoutes: o portal e conferido ANTES do multer gravar o arquivo', () => {
+  const src = lerSrc('src/routes/portalRoutes.js');
+  assert.match(src, /router\.post\("\/:id\/logo", portalDaEmpresa, upload\.single/);
+});
+
+test('mikrotikRoutes: IP duplicado e INSERT sob a mesma trava por IP; controller_url na VPN conferido', () => {
+  const src = lerSrc('src/routes/mikrotikRoutes.js');
+  assert.match(src, /comTrava\(`ip:\$\{dados\.ip\}`/);
+  assert.ok((src.match(/conferirHostControllerVpn\(req/g) || []).length >= 3);
 });

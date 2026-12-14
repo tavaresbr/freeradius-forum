@@ -9,7 +9,9 @@ const { obterInformacoes } = require("../controllers/mikrotikAPIController");
 const { listarPeersDaEmpresa } = require("../controllers/wireguardController");
 const { peersLivres } = require("../utils/vpnPeers");
 const { credenciaisRoteador } = require("../utils/roteadorAdmin");
-const { criarComLimite } = require("../utils/limitePlano");
+const { criarComLimite, comTrava } = require("../utils/limitePlano");
+const net = require("net");
+const dns = require("dns");
 const { criarConexao, fecharConexao } = require("../utils/conexaoRouterOS");
 const { baixarArquivo } = require("../utils/baixarNoRoteador");
 const { descreverErro } = require("../utils/mikrotikClient");
@@ -140,6 +142,26 @@ async function conferirIpDaVpn(req, ip) {
   return null;
 }
 
+/**
+ * O host do controller_url (Omada/UniFi) tambem nao pode apontar para o peer da VPN de OUTRA empresa:
+ * IP literal na faixa da VPN, ou nome que resolva para ela, passa pela mesma regra do campo IP.
+ */
+async function conferirHostControllerVpn(req, controllerUrl) {
+  let host;
+  try { host = new URL(String(controllerUrl)).hostname.replace(/^\[|\]$/g, ""); } catch { return null; }
+  if (!host) return null;
+  if (net.isIPv4(host)) return conferirIpDaVpn(req, host);
+  if (net.isIP(host)) return null;
+  try {
+    const enderecos = await dns.promises.lookup(host, { all: true, family: 4 });
+    for (const e of enderecos) {
+      const r = await conferirIpDaVpn(req, e.address);
+      if (r) return r;
+    }
+  } catch { /* nome que nao resolve: controllerPermitido/o teste de conexao tratam */ }
+  return null;
+}
+
 /** Gateway usa FreeRADIUS (precisa de linha na tabela `nas`)? */
 function usaRadius(dados) {
   // Omada e' SEMPRE External RADIUS — a API do controller (quando configurada
@@ -189,43 +211,45 @@ router.post("/", async (req, res) => {
     if (dados.controller_url) {
       const destino = await controllerPermitido(dados.controller_url);
       if (!destino.ok) return res.status(400).json({ message: destino.motivo });
+      const bloqueioCtl = await conferirHostControllerVpn(req, dados.controller_url);
+      if (bloqueioCtl) return res.status(bloqueioCtl.status).json({ message: bloqueioCtl.message });
     }
 
     // IP unico GLOBALMENTE (todo tipo): as telas resolvem a empresa por mikrotiks.ip = radacct.nasipaddress,
     // entao o mesmo IP em duas empresas deixaria uma ver sessoes/logs da outra. Mensagem generica (nao revela o dono).
-    const [existente] = await db.query("SELECT id FROM mikrotiks WHERE ip = ? LIMIT 1", [dados.ip]);
-    if (existente.length > 0) {
-      return res.status(409).json({ message: MSG_IP_EM_USO });
-    }
-
-    if (usaRadius(dados)) {
-      // Verificar se já existe NAS com esse IP
-      const [nasExiste] = await db.query("SELECT id FROM nas WHERE nasname = ?", [dados.ip]);
-      if (nasExiste.length > 0) {
-        return res.status(400).json({ message: "Já existe um NAS com este IP." });
+    // A checagem de IP/NAS e o INSERT rodam sob a MESMA trava por IP: dois POSTs simultaneos com o mesmo IP
+    // nao passam juntos pela checagem (sem indice UNIQUE no banco, esta e' a unica barreira).
+    const criado = await comTrava(`ip:${dados.ip}`, async () => {
+      const [existente] = await db.query("SELECT id FROM mikrotiks WHERE ip = ? LIMIT 1", [dados.ip]);
+      if (existente.length > 0) return { conflito: { status: 409, message: MSG_IP_EM_USO } };
+      if (usaRadius(dados)) {
+        // Verificar se já existe NAS com esse IP
+        const [nasExiste] = await db.query("SELECT id FROM nas WHERE nasname = ?", [dados.ip]);
+        if (nasExiste.length > 0) return { conflito: { status: 400, message: "Já existe um NAS com este IP." } };
       }
-    }
 
-    // Limite do plano: checar + inserir sob trava e reconferir depois (pedidos simultaneos nao furam o plano).
-    const criado = await criarComLimite(req.empresa_id, "equipamentos", {
-      inserir: async () => {
-        const [ins] = await db.execute(
-          `INSERT INTO mikrotiks
-            (empresa_id, nome, ip, usuario, senha, porta, end_hotspot, portal_id,
-             tipo, controller_url, controller_site, omadac_id, api_user, api_pass, verify_tls,
-             gwn_api_key, gwn_api_secret, gwn_network_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            req.empresa_id, dados.nome, dados.ip, dados.usuario, dados.senha, dados.porta,
-            dados.end_hotspot, dados.portal_id, dados.tipo, dados.controller_url,
-            dados.controller_site, dados.omadac_id, dados.api_user, dados.api_pass, dados.verify_tls,
-            dados.gwn_api_key, dados.gwn_api_secret, dados.gwn_network_id,
-          ]
-        );
-        return ins;
-      },
-      desfazer: async (ins) => { await db.execute("DELETE FROM mikrotiks WHERE id = ? AND empresa_id = ?", [ins.insertId, req.empresa_id]); },
+      // Limite do plano: checar + inserir sob trava e reconferir depois (pedidos simultaneos nao furam o plano).
+      return criarComLimite(req.empresa_id, "equipamentos", {
+        inserir: async () => {
+          const [ins] = await db.execute(
+            `INSERT INTO mikrotiks
+              (empresa_id, nome, ip, usuario, senha, porta, end_hotspot, portal_id,
+               tipo, controller_url, controller_site, omadac_id, api_user, api_pass, verify_tls,
+               gwn_api_key, gwn_api_secret, gwn_network_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              req.empresa_id, dados.nome, dados.ip, dados.usuario, dados.senha, dados.porta,
+              dados.end_hotspot, dados.portal_id, dados.tipo, dados.controller_url,
+              dados.controller_site, dados.omadac_id, dados.api_user, dados.api_pass, dados.verify_tls,
+              dados.gwn_api_key, dados.gwn_api_secret, dados.gwn_network_id,
+            ]
+          );
+          return ins;
+        },
+        desfazer: async (ins) => { await db.execute("DELETE FROM mikrotiks WHERE id = ? AND empresa_id = ?", [ins.insertId, req.empresa_id]); },
+      });
     });
+    if (criado.conflito) return res.status(criado.conflito.status).json({ message: criado.conflito.message });
     if (!criado.ok) return res.status(criado.status).json({ message: criado.mensagem });
     const insGw = criado.resultado;
 
@@ -360,6 +384,8 @@ router.put("/:id", async (req, res) => {
     if (dados.controller_url && String(dados.controller_url) !== String(atual.controller_url || "")) {
       const destino = await controllerPermitido(dados.controller_url);
       if (!destino.ok) return res.status(400).json({ message: destino.motivo });
+      const bloqueioCtl = await conferirHostControllerVpn(req, dados.controller_url);
+      if (bloqueioCtl) return res.status(bloqueioCtl.status).json({ message: bloqueioCtl.message });
     }
     // IP unico globalmente tambem na edicao (todo tipo), sem revelar de quem e'.
     if (String(dados.ip).trim() !== String(atual.ip || "").trim()) {
@@ -454,13 +480,16 @@ router.put("/:id/omada-api", async (req, res) => {
 
     const destino = await controllerPermitido(controller_url);
     if (!destino.ok) return res.status(400).json({ message: destino.motivo });
+    const bloqueioCtl = await conferirHostControllerVpn(req, controller_url);
+    if (bloqueioCtl) return res.status(bloqueioCtl.status).json({ message: bloqueioCtl.message });
 
     // Auto-descobre o omadacId (tambem valida que a URL e' mesmo um controller)
     let info;
     try {
       info = await descobrirInfo(controller_url, verify_tls);
     } catch (err) {
-      return res.status(400).json({ message: err.message });
+      console.error("Erro ao descobrir controller Omada:", err.message);
+      return res.status(400).json({ message: "Não foi possível conectar ao controller. Confira a URL e se ele está acessível." });
     }
 
     await db.execute(
@@ -480,7 +509,8 @@ router.put("/:id/omada-api", async (req, res) => {
       });
     } catch (err) {
       // Config salva mas sync falhou (ex.: credencial errada) — reporta claro
-      res.status(400).json({ message: `Config salva, mas a sincronização falhou: ${err.message}` });
+      console.error("Erro ao sincronizar APs Omada (config salva):", err.message);
+      res.status(400).json({ message: "Config salva, mas a sincronização falhou. Confira usuário e senha do admin local do controller." });
     }
   } catch (err) {
     console.error("Erro ao configurar API Omada:", err);
@@ -513,7 +543,8 @@ router.post("/:id/sincronizar-aps", async (req, res) => {
     const r = await sincronizarApsOmada(gw);
     res.json({ message: `${r.total} AP(s) sincronizados do site "${r.site}".`, ...r });
   } catch (err) {
-    res.status(400).json({ message: err.message });
+    console.error("Erro ao sincronizar APs Omada:", err.message);
+    res.status(400).json({ message: "Não foi possível sincronizar os APs agora. Confira a conexão e as credenciais do controller." });
   }
 });
 

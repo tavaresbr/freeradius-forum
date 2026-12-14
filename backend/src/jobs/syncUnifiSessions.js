@@ -20,6 +20,17 @@
 require("dotenv").config({ path: require("path").join(__dirname, "..", "..", ".env") });
 const db = require("../../db");
 
+// Trava: uma rodada por vez (controller lento nao empilha execucoes do cron de 5 min).
+let emExecucao = false;
+const TIMEOUT_CONTROLLER_MS = 20000;
+
+/** Falha se a operacao do controller passar do prazo (login pendurado travava o job). */
+function comTimeout(promessa, ms, rotulo) {
+  let timer;
+  const limite = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`${rotulo}: sem resposta em ${Math.round(ms / 1000)} s`)), ms); });
+  return Promise.race([promessa, limite]).finally(() => clearTimeout(timer));
+}
+
 /** acctuniqueid tem 32 chars; deriva um id estavel da sessao UniFi. */
 function sessionUid(empresaId, s) {
   const base = String(s._id || s.session_id || `${s.mac}-${s.assoc_time || s.start || ""}`);
@@ -55,19 +66,19 @@ async function syncGatewayUnifi(gateway) {
 
   let sessions = [];
   try {
-    await controller.login(gateway.api_user, gateway.api_pass);
+    await comTimeout(controller.login(gateway.api_user, gateway.api_pass), TIMEOUT_CONTROLLER_MS, "login no controller");
     // Janela: ultimas 24h (a retencao do controller e' curta; o upsert dedup).
     const end = Math.floor(Date.now() / 1000);
     const start = end - 24 * 3600;
     // TODO(hardware): assinatura getSessions(start, end, mac, type) pode variar
     // por versao do node-unifi — validar em bancada.
-    sessions = await controller.getSessions(start, end);
+    sessions = await comTimeout(controller.getSessions(start, end), TIMEOUT_CONTROLLER_MS, "leitura de sessoes");
   } catch (err) {
     console.warn(`[syncUnifiSessions] gateway ${gateway.id} (${host}): ${err.message}`);
-    try { await controller.logout(); } catch (_) { /* noop */ }
     return { synced: 0, ignored: 0, error: err.message };
   } finally {
-    try { await controller.logout(); } catch (_) { /* noop */ }
+    // logout nunca pode pendurar o job nem lancar
+    try { await comTimeout(Promise.resolve().then(() => controller.logout()), TIMEOUT_CONTROLLER_MS, "logout"); } catch (_) { /* noop */ }
   }
 
   const lista = Array.isArray(sessions) && Array.isArray(sessions[0]) ? sessions[0] : (sessions || []);
@@ -139,6 +150,16 @@ async function syncGatewayUnifi(gateway) {
  * @param {Object} [opts] - { gateway, cursor }
  */
 async function syncUnifiSessions(opts = {}) {
+  if (emExecucao) return { pulado: true };
+  emExecucao = true;
+  try {
+    return await rodarSync(opts);
+  } finally {
+    emExecucao = false;
+  }
+}
+
+async function rodarSync(opts) {
   if (opts.gateway) {
     return syncGatewayUnifi(opts.gateway);
   }

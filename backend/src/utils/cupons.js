@@ -87,6 +87,19 @@ async function resolverCupom({ empresaId, plano, codigo, cpf, mac, clienteId }) 
       macLimpo.length === 12 ? [empresaId, cupom.id, cpfLimpo, macLimpo] : [empresaId, cupom.id, cpfLimpo]
     );
     if (jaUsou) return nada;
+    // PIX/cartao ainda 'aguardando' (criado ha menos de 30 min) com este cupom por OUTRO CPF no mesmo
+    // aparelho: so conta o uso na aprovacao, entao sem isto varios CPFs no mesmo MAC gerariam PIX com
+    // desconto em paralelo. O mesmo CPF pode regenerar o proprio PIX (nao entra aqui).
+    if (macLimpo.length === 12) {
+      const [[emAberto]] = await db.query(
+        `SELECT id FROM pagamentos WHERE empresa_id = ? AND cupom_id = ? AND status = 'aguardando'
+            AND criado_em > DATE_SUB(NOW(), INTERVAL 30 MINUTE)
+            AND LOWER(REPLACE(REPLACE(mac,':',''),'-','')) = ?
+            AND COALESCE(REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ',''), '') <> ? LIMIT 1`,
+        [empresaId, cupom.id, macLimpo, cpfLimpo]
+      );
+      if (emAberto) return nada;
+    }
     const { desconto, valor_final } = calcularDesconto(plano.valor, cupom);
     if (desconto <= 0) return nada;
     return { ok: true, cupom, valor_original: Number(plano.valor), desconto, valor_final };
@@ -108,7 +121,13 @@ async function registrarUsoCupom(pagamentoId) {
     if (!pg || !pg.cupom_id) return false;
     const [ins] = await db.query("INSERT IGNORE INTO cupom_usos (empresa_id, cupom_id, pagamento_id) VALUES (?, ?, ?)", [pg.empresa_id, pg.cupom_id, pagamentoId]);
     if (!ins.affectedRows) return false;
-    await db.query("UPDATE cupons SET usos = usos + 1 WHERE id = ? AND empresa_id = ?", [pg.cupom_id, pg.empresa_id]);
+    // Incremento atomico respeitando max_usos. Se passou do limite (varios PIX gerados antes da 1a
+    // aprovacao) o cliente ja pagou: a liberacao NAO e' desfeita, so fica o aviso no log.
+    const [inc] = await db.query(
+      "UPDATE cupons SET usos = usos + 1 WHERE id = ? AND empresa_id = ? AND (max_usos IS NULL OR usos < max_usos)",
+      [pg.cupom_id, pg.empresa_id]
+    );
+    if (!inc.affectedRows) console.warn(`[cupom] cupom ${pg.cupom_id} passou do limite de usos (pagamento ${pagamentoId} ja pago; liberacao mantida)`);
     return true;
   } catch (err) {
     if (err.code !== "ER_NO_SUCH_TABLE" && err.code !== "ER_BAD_FIELD_ERROR") console.warn("[cupom] uso nao registrado:", err.message);

@@ -6,13 +6,12 @@ const { idSeguro, resolverArquivoUpdate } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 const axios = require("axios");
-const { criarBackupInterno, executar } = require("./systemBackupController.internal");
+const { criarBackupInterno, executar, tomarTrava, liberarTrava } = require("./systemBackupController.internal");
 const { conferirAssinatura, urlServidorSegura } = require("../utils/assinaturaUpdate");
 
 const PROJECT_ROOT = "/var/www/hotspot";
 const TIMEOUT_NPM = 10 * 60 * 1000;
 const TIMEOUT_BUILD = 10 * 60 * 1000;
-let applyEmAndamento = false;
 
 // ---------------------------------------------------------------------------
 // Log helper - persiste cada etapa em update_apply_logs para debugging posterior.
@@ -30,6 +29,14 @@ async function logApply(updateId, step, status, message) {
   } catch (logErr) {
     console.error("logApply DB falhou:", logErr.message);
   }
+}
+
+// Mensagem para o cliente: so passa o que e' nosso (validacao/assinatura/timeout);
+// qualquer outra coisa (SQL, caminhos, saida de comando) fica no log do apply.
+function mensagemSegura(err) {
+  const m = String((err && err.message) || "");
+  const nossa = /excedeu o tempo limite|^Atualização recusada|^Pacote de atualização sem assinatura/.test(m);
+  return nossa ? m : "falha interna. Consulte os logs da atualização para o detalhe.";
 }
 
 // ---------------------------------------------------------------------------
@@ -119,7 +126,7 @@ async function verificarAtualizacoes(req, res) {
 
     res
       .status(500)
-      .json({ message: "Erro ao verificar atualizações: " + err.message });
+      .json({ message: "Erro ao verificar atualizações. Veja o log do servidor." });
   }
 }
 
@@ -129,14 +136,21 @@ async function verificarAtualizacoes(req, res) {
 // ---------------------------------------------------------------------------
 async function aplicarAtualizacao(req, res) {
   // Um apply por vez: dois em paralelo gravariam arquivos e rodariam migrations em cima um do outro.
-  if (applyEmAndamento) {
-    return res.status(409).json({ success: false, message: "Já existe uma atualização sendo aplicada. Aguarde terminar." });
+  const trava = tomarTrava("apply");
+  if (!trava.ok) {
+    return res.status(409).json({
+      success: false,
+      message: trava.emAndamento === "restore"
+        ? "Há uma restauração de backup em andamento. Aguarde terminar."
+        : "Já existe uma atualização sendo aplicada. Aguarde terminar.",
+    });
   }
-  applyEmAndamento = true;
+  let manterTrava = false;
   try {
-    return await aplicarAtualizacaoInterno(req, res);
+    manterTrava = (await aplicarAtualizacaoInterno(req, res)) === "reiniciando";
   } finally {
-    applyEmAndamento = false;
+    // Apply bem-sucedido: trava presa ate o pm2 restart (liberada la se ele falhar).
+    if (!manterTrava) liberarTrava("apply");
   }
 }
 
@@ -350,14 +364,16 @@ async function aplicarAtualizacaoInterno(req, res) {
     setTimeout(() => {
       executar("pm2", ["restart", "all"], { timeout: 60000 }).catch((restartErr) => {
         console.error("Erro ao reiniciar PM2:", restartErr);
+        liberarTrava("apply");
       });
     }, 1500);
+    return "reiniciando";
   } catch (err) {
     console.error("Erro ao aplicar atualização:", err);
     await logApply(update_id || "unknown", "falha", "erro", err.message);
     res
       .status(500)
-      .json({ success: false, message: "Erro ao aplicar atualização: " + err.message });
+      .json({ success: false, message: "Erro ao aplicar atualização: " + mensagemSegura(err) });
   }
 }
 
@@ -383,7 +399,7 @@ async function listarLogs(req, res) {
     res.json({ logs: rows });
   } catch (err) {
     console.error("listarLogs error:", err);
-    res.status(500).json({ message: "Erro ao listar logs: " + err.message });
+    res.status(500).json({ message: "Erro ao listar logs" });
   }
 }
 

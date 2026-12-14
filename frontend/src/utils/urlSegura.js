@@ -11,3 +11,13 @@ export function urlSegura(url, fallback = null) {
     return fallback;
   }
 }
+
+// Link de botao de campanha: http(s), tel: e mailto: (os dois ultimos so existem gerados pelo servidor).
+// Qualquer outro esquema (javascript:, data:...) devolve null = botao sem link.
+export function linkBotaoSeguro(url) {
+  if (typeof url !== "string") return null;
+  const u = url.trim();
+  if (/^(tel|mailto):[^\s]+$/i.test(u)) return u;
+  if (/^https?:\/\//i.test(u)) return urlSegura(u, null);
+  return null;
+}

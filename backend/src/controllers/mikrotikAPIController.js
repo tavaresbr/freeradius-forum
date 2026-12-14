@@ -8,6 +8,16 @@ const { upgradeSessaoCoA } = require("../utils/coa");
 const { gerarSenhaRadius, ehSenhaLegada } = require("../utils/radiusPassword");
 const { verificarSaldoRadius, macJaConectado } = require("../utils/leadUtils");
 
+// Logs nao imprimem o username inteiro (contem o CPF: e<empresa>_<CPF>): mantem o prefixo e os 2 ultimos digitos.
+function mascararUsername(u) {
+  const t = String(u ?? "");
+  const mt = t.match(/^(e\d+_)?(.*)$/);
+  const prefixo = mt[1] || "";
+  const base = mt[2];
+  if (base.length <= 4) return `${prefixo}***`;
+  return `${prefixo}***${base.slice(-2)}`;
+}
+
 async function obterInformacoes(req, res) {
   const { id } = req.params;
   let conn;
@@ -230,7 +240,7 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
             },
           }).catch(err => console.warn("[liberarUsuario] notificarLiberacao (upgrade) falhou:", err.message));
           if (tempoRestante > 0) await estenderExpiracaoPagamentos({ empresaId: empresaIdFinal, cpfNumeros, mac, totalSegundos: tempoSegundos });
-          console.log(`Upgrade sem reconexao (CoA) aplicado para ${username} -> plano ${plano}${tempoRestante ? ` (+${tempoRestante}s acumulados)` : ""}`);
+          console.log(`Upgrade sem reconexao (CoA) aplicado para ${mascararUsername(username)} -> plano ${plano}${tempoRestante ? ` (+${tempoRestante}s acumulados)` : ""}`);
           if (jaConectado) return { username, password: null, ja_conectado: true, tempoAcumulado: tempoRestante };
           return { username, password: senha, tempoAcumulado: tempoRestante };
         }
@@ -238,7 +248,7 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
           // CoA falhou, mas os atributos ja estao gravados (senha preservada): nao cai na re-liberacao
           // (que apagaria radcheck e geraria senha nova). O tempo vale na proxima autenticacao / fim da
           // sessao atual; nada de senha na resposta nem no WhatsApp.
-          console.warn(`[liberarUsuario] CoA falhou para ${username} (${coaRes.reason || coaRes.error}); acesso por MAC ja conectado: senha preservada, so tempo/velocidade atualizados.`);
+          console.warn(`[liberarUsuario] CoA falhou para ${mascararUsername(username)} (${coaRes.reason || coaRes.error}); acesso por MAC ja conectado: senha preservada, so tempo/velocidade atualizados.`);
           notificarLiberacao({
             empresa_id: empresaIdFinal,
             portal_id: portal_id || null,
@@ -262,11 +272,11 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
           if (tempoRestante > 0) await estenderExpiracaoPagamentos({ empresaId: empresaIdFinal, cpfNumeros, mac, totalSegundos: tempoSegundos });
           return { username, password: null, ja_conectado: true, tempoAcumulado: tempoRestante };
         }
-        console.warn(`[liberarUsuario] CoA falhou para ${username} (${coaRes.reason || coaRes.error}); recriando usuario (reconexao).`);
+        console.warn(`[liberarUsuario] CoA falhou para ${mascararUsername(username)} (${coaRes.reason || coaRes.error}); recriando usuario (reconexao).`);
       } catch (upErr) {
         // MAC ja conectado: nunca cai no fluxo normal (trocaria a senha de quem esta conectado).
         if (jaConectado) throw upErr;
-        console.warn(`[liberarUsuario] upgrade sem reconexao falhou para ${username}: ${upErr.message}; caindo pro fluxo normal.`);
+        console.warn(`[liberarUsuario] upgrade sem reconexao falhou para ${mascararUsername(username)}: ${upErr.message}; caindo pro fluxo normal.`);
       }
     }
 
@@ -354,7 +364,7 @@ async function liberarUsuario({ mac, ip, plano, plano_id, empresa_id, cpf, telef
 
     if (tempoRestante > 0) await estenderExpiracaoPagamentos({ empresaId: empresaIdFinal, cpfNumeros, mac, totalSegundos: tempoSegundos });
 
-    console.log(`Usuario ${username} liberado com plano ${plano} (empresa: ${empresaIdFinal})${tempoRestante ? ` (+${tempoRestante}s acumulados)` : ""}`);
+    console.log(`Usuario ${mascararUsername(username)} liberado com plano ${plano} (empresa: ${empresaIdFinal})${tempoRestante ? ` (+${tempoRestante}s acumulados)` : ""}`);
     return { username, password: senha, tempoAcumulado: tempoRestante };
   } catch (error) {
     console.error("Erro ao liberar usuario:", error.message);

@@ -220,14 +220,15 @@ const rodarJob = async ({ pend, respondeu = 0, conectada = true, recurso = true 
 };
 const ag = (over) => ({ id: 1, empresa_id: 7, conversa_id: 5, tipo: 'mensagem', texto: 'Ola', enviar_em: new Date(), criado_em: new Date(Date.now() - 3600e3), admin_id: 3, ...over });
 
-test('job: mensagem agendada e enviada pela conversa certa; WhatsApp desconectado devolve para a fila', async () => {
+test('job: mensagem agendada e enviada pela conversa certa; WhatsApp desconectado fica pendente sem reservar', async () => {
   let r = await rodarJob({ pend: [ag()] });
   assert.strictEqual(r.enviados.length, 1);
   assert.strictEqual(r.enviados[0][0], 7);
   assert.strictEqual(r.enviados[0][3], 'Ola');
   r = await rodarJob({ pend: [ag()], conectada: false });
   assert.strictEqual(r.enviados.length, 0);
-  assert.ok(r.db.calls.some((c) => /SET status = 'pendente', processado_em = NULL/.test(c.sql)));
+  // desconectado: a linha nem e reservada (segue 'pendente' sem mexer no status) e o laco procura outras
+  assert.ok(!r.db.calls.some((c) => /UPDATE whatsapp_agendadas/.test(c.sql)));
   r = await rodarJob({ pend: [ag()], recurso: false });
   assert.strictEqual(r.enviados.length, 0);
   assert.ok(r.db.calls.some((c) => /SET status = \?, erro = \?/.test(c.sql) && c.params[0] === 'erro'));

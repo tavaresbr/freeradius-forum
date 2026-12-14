@@ -12,7 +12,7 @@ const { bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, planoEhInterno, macJaCone
 const { extrairCpfPagador, cpfCompativel, PAGADOR_DESCONHECIDO } = require("../utils/pagadorCpf");
 const { baseUrlPublica } = require("../utils/baseUrl");
 const { validarCPF } = require("../utils/cpf");
-const { normalizarMac } = require("../utils/entradaSegura");
+const { normalizarMac, normalizarIp } = require("../utils/entradaSegura");
 const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
 const { tratarSessaoAtiva } = require("../utils/sessaoAtiva");
 const { resolverCupom, registrarUsoCupom, MSG_INVALIDO: MSG_CUPOM_INVALIDO } = require("../utils/cupons");
@@ -62,8 +62,52 @@ async function resolvePortalIdByMikrotik(mikrotikId, empresaId) {
   }
 }
 
+// Teto de PIX em aberto: quem gera PIX em loop (ou so para ganhar o acesso gratis do trial a cada um)
+// enche `pagamentos` e o QR do provedor. No maximo 5 'aguardando' criados nos ultimos 30 min pelo mesmo
+// MAC ou CPF na empresa.
+const MAX_PIX_ABERTOS = 5;
+async function pixEmAbertoDemais({ empresaId, mac, cpf }) {
+  const cpfLimpo = String(cpf || "").replace(/\D/g, "");
+  const macLimpo = String(mac || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+  const conds = [];
+  const params = [empresaId];
+  if (cpfLimpo.length === 11) { conds.push("REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ?"); params.push(cpfLimpo); }
+  if (macLimpo.length === 12) { conds.push("LOWER(REPLACE(REPLACE(mac,':',''),'-','')) = ?"); params.push(macLimpo); }
+  if (!conds.length) return false;
+  const [[r]] = await db.query(
+    `SELECT COUNT(*) AS n FROM pagamentos WHERE empresa_id = ? AND status = 'aguardando'
+        AND criado_em > DATE_SUB(NOW(), INTERVAL 30 MINUTE) AND (${conds.join(" OR ")})`,
+    params
+  );
+  return Number(r?.n || 0) >= MAX_PIX_ABERTOS;
+}
+
+// Teto de acessos gratis do pix-trial por IP (req.ip) / empresa+portal em 24 h. Em memoria (zera no
+// restart do PM2, como dobTentativas): `pagamentos.ip` e' o IP informado pelo cliente (spoofavel), nao
+// serve de fonte. O teto e' alto de proposito (10): varios aparelhos do mesmo estabelecimento saem pelo
+// mesmo IP publico. So conta trial efetivamente liberado.
+const TRIALS_POR_IP_24H = 10;
+const trialsPorIp = new Map(); // chave -> [timestamps]
+function trialIpChave(req, pag) { return `${pag.empresa_id}:${pag.portal_id || 0}:${req.ip || "?"}`; }
+function trialIpRecentes(chave) {
+  const corte = Date.now() - 24 * 60 * 60 * 1000;
+  const lista = (trialsPorIp.get(chave) || []).filter((t) => t > corte);
+  if (lista.length) trialsPorIp.set(chave, lista); else trialsPorIp.delete(chave);
+  return lista;
+}
+function trialIpRegistrar(chave) {
+  const lista = trialIpRecentes(chave);
+  lista.push(Date.now());
+  trialsPorIp.set(chave, lista);
+  if (trialsPorIp.size > 5000) { // limpeza: descarta chaves vencidas
+    for (const k of trialsPorIp.keys()) trialIpRecentes(k);
+  }
+}
+
 exports.gerarPagamento = async (req, res) => {
-  const { plano_id, mac, ip, cpf, cliente_id, portal_id: portalIdInput, cupom } = req.body;
+  const { plano_id, mac, cpf, cliente_id, portal_id: portalIdInput, cupom } = req.body;
+  // IP do corpo so vale se for um IP de verdade; invalido vira NULL (AP Intelbras nao manda o IP do cliente)
+  const ip = normalizarIp(req.body.ip) || null;
   console.log("[gerarPagamento PIX] body:", { plano_id, cliente_id, portal_id: portalIdInput });
 
   // O MAC vem do cliente e pode virar username RADIUS (sem CPF): formato invalido e' recusado
@@ -116,6 +160,10 @@ exports.gerarPagamento = async (req, res) => {
     // tempo dele na conta de quem paga: recusa ANTES de cobrar.
     if (await bloqueiaPagamentoAlheio({ cpf: clienteCpf, mac, empresaId })) {
       return res.status(409).json({ message: MSG_PAGAMENTO_ALHEIO, requer_data_nascimento: true });
+    }
+
+    if (await pixEmAbertoDemais({ empresaId, mac, cpf: clienteCpf })) {
+      return res.status(429).json({ message: "Você já tem vários PIX em aberto. Pague um deles ou aguarde alguns minutos para gerar outro." });
     }
 
     // Cupom: todo o calculo e' do servidor; codigo invalido NAO cai em cobranca cheia (o cliente decide).
@@ -372,7 +420,7 @@ exports.proxyDeviceSession = async (req, res) => {
     res.status(mpResp.status).json(mpResp.data);
   } catch (err) {
     console.error("proxyDeviceSession erro:", err.message);
-    res.status(502).json({ error: "proxy falhou", message: err.message });
+    res.status(502).json({ error: "proxy falhou" });
   }
 };
 
@@ -402,7 +450,6 @@ exports.gerarPagamentoCartao = async (req, res) => {
     identification_number,
     plano_id,
     mac,
-    ip,
     cpf,
     cliente_id,
     cupom,
@@ -412,6 +459,7 @@ exports.gerarPagamentoCartao = async (req, res) => {
     numero_endereco,
   } = req.body;
 
+  const ip = normalizarIp(req.body.ip) || null; // invalido vira NULL (nao e' erro)
   console.log("💳 gerarPagamentoCartao body:", { plano_id, cliente_id });
 
   // 1. Validacao de input
@@ -964,15 +1012,32 @@ exports.notificacaoWebhook = async (req, res) => {
       if (pagMatch) {
         const internalId = parseInt(pagMatch[1], 10);
         const [byInternal] = await db.query(
-          "SELECT id, empresa_id FROM pagamentos WHERE id = ?",
+          "SELECT id, empresa_id, valor, mp_pagamento_id FROM pagamentos WHERE id = ?",
           [internalId]
         );
-        if (byInternal.length > 0) {
-          existente.push(byInternal[0]);
-          empresaId = empresaId || byInternal[0].empresa_id;
+        const linha = byInternal[0];
+        // Mesmas checagens do caminho normal + so adota linha ainda sem pagamento MP (ou o mesmo):
+        // senao um pagamento real e barato (ou de outra empresa) aprovaria uma linha cara em aberto.
+        let adotavel = !!linha;
+        if (linha) {
+          if (Number(pagMatch[2]) !== Number(linha.empresa_id)) adotavel = false;
+          if (linha.mp_pagamento_id != null && String(linha.mp_pagamento_id) !== String(mpPagamentoId)) adotavel = false;
+          const esperado = Number(linha.valor) / 100; // centavos -> reais
+          const pago = Number(pagamento.transaction_amount);
+          if (Number.isFinite(esperado) && esperado > 0 && Number.isFinite(pago) && Math.abs(esperado - pago) > 0.01) adotavel = false;
+          // Empresa que ja foi descoberta por outro caminho tem que ser a mesma da linha
+          if (empresaId && Number(empresaId) !== Number(linha.empresa_id)) adotavel = false;
+        }
+        if (linha && !adotavel) {
+          console.warn(`[webhook MP] linha pag_${internalId} nao confere (empresa/valor/mp_id) (mp_id=${mpPagamentoId}): nao adota`);
+          return res.sendStatus(200);
+        }
+        if (linha) {
+          existente.push({ id: linha.id, empresa_id: linha.empresa_id });
+          empresaId = empresaId || linha.empresa_id;
           await db.query(
-            "UPDATE pagamentos SET mp_pagamento_id = ? WHERE id = ?",
-            [mpPagamentoId, internalId]
+            "UPDATE pagamentos SET mp_pagamento_id = ? WHERE id = ? AND (mp_pagamento_id IS NULL OR mp_pagamento_id = ?)",
+            [mpPagamentoId, internalId, mpPagamentoId]
           );
           console.log(`webhook: matched pag_id=${internalId} via external_reference, mp_pagamento_id atualizado`);
         }
@@ -1311,8 +1376,11 @@ exports.verificarStatusPagamento = async (req, res) => {
           mikrotik_id: mikrotik?.mikrotik_id, empresa_id: pagEmpresaId, mac, username: usernameResp,
         })
       : null;
+    // `username` (contem o CPF) so sai depois de aprovado: o cliente_id e' sequencial e /gerar aceita o de
+    // outro cliente, entao antes da aprovacao qualquer um colheria CPFs olhando o status do proprio PIX.
     res.json({
-      status, gateway, username: usernameResp,
+      status, gateway,
+      ...(status === "approved" ? { username: usernameResp } : { username: null }),
       ...(status === "approved" && senhaResp ? { password: senhaResp } : {}),
       ...(status === "approved" && jaConectadoStatus ? { ja_conectado: true } : {}),
       gateway_info: gatewayInfoStatus,
@@ -1432,6 +1500,13 @@ exports.liberarPixTrial = async (req, res) => {
       });
     }
 
+    // 3.05 Teto por IP (req.ip) do estabelecimento/portal: contorna quem troca MAC e CPF para
+    //      ganhar acesso gratis em serie. Registrado so quando o trial e' de fato liberado (abaixo).
+    const chaveTrialIp = trialIpChave(req, pag);
+    if (trialIpRecentes(chaveTrialIp).length >= TRIALS_POR_IP_24H) {
+      return res.status(429).json({ message: "Muitos acessos free liberados neste local hoje. Realize o pagamento para continuar navegando." });
+    }
+
     // 3.1 Acesso do CPF ja aberto em OUTRO aparelho: gerarAcessoTemporario regravaria as credenciais
     //     do acesso que esta no ar e o login daqui seria recusado (Simultaneous-Use=1). Antes de tocar
     //     no RADIUS, devolve o aviso; o cliente decide e o front repete o pedido depois de desconectar.
@@ -1490,6 +1565,7 @@ exports.liberarPixTrial = async (req, res) => {
       "UPDATE pagamentos SET trial_liberado_em = NOW() WHERE id = ?",
       [pag.id]
     );
+    trialIpRegistrar(chaveTrialIp);
 
     const gatewayInfoTrial = await montarGatewayInfo({
       mikrotik_id: pag.mikrotik_id, empresa_id: pag.empresa_id, mac: pag.mac,

@@ -2,6 +2,7 @@ const express = require("express");
 const exigeRecurso = require("../middleware/recurso");
 const router = express.Router();
 const ctrl = require("../controllers/portalController");
+const db = require("../../db");
 const assinaturaImagem = require("../middleware/assinaturaImagem");
 
 const multer = require("multer");
@@ -28,6 +29,20 @@ const upload = multer({ storage, limits: { fileSize: 2 * 1024 * 1024 }, fileFilt
   else cb(new Error('Apenas imagens JPG, PNG, GIF ou WEBP são permitidas'));
 }});
 
+// O portal tem que ser da empresa ANTES de o multer gravar o arquivo (senao sobra arquivo orfao em disco).
+const portalDaEmpresa = async (req, res, next) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ message: "Portal não encontrado" });
+    const [[portal]] = await db.execute("SELECT id FROM portais WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
+    if (!portal) return res.status(404).json({ message: "Portal não encontrado" });
+    next();
+  } catch (err) {
+    console.error("Erro ao conferir portal do upload:", err.message);
+    res.status(500).json({ message: "Erro ao enviar a logo" });
+  }
+};
+
 // Middleware to copy file to public as well for dev environment
 const copyToPublic = (req, res, next) => {
   if (req.file) {
@@ -42,7 +57,7 @@ router.post("/", ctrl.criarPortal);
 router.put("/:id", ctrl.atualizarPortal);
 router.delete("/:id", ctrl.deletarPortal);
 router.get("/:id/preview", ctrl.previewPortal);
-router.post("/:id/logo", upload.single('logo'), assinaturaImagem, copyToPublic, ctrl.uploadLogo);
+router.post("/:id/logo", portalDaEmpresa, upload.single('logo'), assinaturaImagem, copyToPublic, ctrl.uploadLogo);
 router.put("/:portalId/campanha", ctrl.vincularCampanha);
 router.post("/:id/whatsapp-preview", exigeRecurso("whatsapp"), ctrl.whatsappPreview);
 router.post("/:id/whatsapp-teste", exigeRecurso("whatsapp"), ctrl.whatsappTeste);

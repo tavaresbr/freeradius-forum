@@ -90,7 +90,14 @@ async function desconectarSessao({ sessao, username, empresaId }) {
     await dormir(cfg.passoMs);
   }
   await db.query(
-    "UPDATE radacct SET acctstoptime = NOW(), acctterminatecause = 'Admin-Reset' WHERE radacctid = ? AND acctstoptime IS NULL",
+    // O NAS aceitou a desconexao agora (a sessao esteve viva ate este instante): o tempo consumido vai ate NOW().
+    // acctsessiontime primeiro (usa o acctupdatetime/acctstarttime antigos); acctupdatetime = NOW() para o sync ver o fechamento.
+    `UPDATE radacct
+        SET acctsessiontime = GREATEST(COALESCE(acctsessiontime, 0), TIMESTAMPDIFF(SECOND, acctstarttime, NOW())),
+            acctstoptime = NOW(),
+            acctupdatetime = NOW(),
+            acctterminatecause = 'Admin-Reset'
+      WHERE radacctid = ? AND acctstoptime IS NULL`,
     [sessao.radacctid]
   );
   return { ok: true, metodo };

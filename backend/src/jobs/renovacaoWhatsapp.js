@@ -17,6 +17,10 @@ const MAX_POR_RODADA = 5;
 const JANELA_DIAS = 2;
 const INTERVALO_MS = [3000, 8000];
 
+const MAX_TENTATIVAS = 3;
+// Falhas de envio por pagamento+etapa (memoria do processo): erro transitorio apaga a reserva e tenta de novo na
+// rodada seguinte; na 3a falha a linha fica com status 'erro' (numero invalido nao e' insistido para sempre).
+const tentativas = new Map();
 let emExecucao = false;
 const dormirPadrao = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
@@ -91,7 +95,15 @@ async function processarEmpresa({ empresaId, ren }, dormirFn) {
         await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "renovacao", referencia_id: c.id, status: "ok" });
       } catch (err) {
         const msg = String(erroEvolution(err)).slice(0, 500);
-        await db.query("UPDATE whatsapp_cobrancas SET status = 'erro' WHERE empresa_id = ? AND pagamento_id = ? AND etapa = ?", [empresaId, c.id, etapa]).catch(() => {});
+        const chave = `${empresaId}:${c.id}:${etapa}`;
+        const n = (tentativas.get(chave) || 0) + 1;
+        if (n < MAX_TENTATIVAS) {
+          tentativas.set(chave, n);
+          await db.query("DELETE FROM whatsapp_cobrancas WHERE empresa_id = ? AND pagamento_id = ? AND etapa = ?", [empresaId, c.id, etapa]).catch(() => {});
+        } else {
+          tentativas.delete(chave);
+          await db.query("UPDATE whatsapp_cobrancas SET status = 'erro' WHERE empresa_id = ? AND pagamento_id = ? AND etapa = ?", [empresaId, c.id, etapa]).catch(() => {});
+        }
         await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "renovacao", referencia_id: c.id, status: "erro", erro_msg: msg });
       }
       enviados++;
@@ -117,6 +129,7 @@ async function renovacaoWhatsapp(opts = {}) {
 }
 
 module.exports = renovacaoWhatsapp;
+module.exports.MAX_TENTATIVAS = MAX_TENTATIVAS;
 
 if (require.main === module) {
   renovacaoWhatsapp().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });
