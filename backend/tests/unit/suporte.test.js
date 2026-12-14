@@ -35,9 +35,31 @@ test('publico: usa o telefone da config; sem ele, o numero conectado; desligado 
   t = mk({ ativo: false, telefone: '11988887777', modo: 'whatsapp' }, []);
   res = criarRes(); await t.c.publico(criarReq(), res); t.volta();
   assert.strictEqual(res.body.ativo, false); assert.strictEqual(res.body.whatsapp, null);
+  // Sem telefone na config e sem numero conectado: o controller cai no numero padrao (SUPORTE_WHATSAPP ou o fixo)
   t = mk({ modo: 'whatsapp' }, []);
   res = criarRes(); await t.c.publico(criarReq(), res); t.volta();
-  assert.strictEqual(res.body.ativo, false);
+  assert.strictEqual(res.body.ativo, true); assert.strictEqual(res.body.whatsapp, PADRAO_SUPORTE());
+});
+
+// Mesmo calculo do controller (lido no require): SUPORTE_WHATSAPP do ambiente ou o numero fixo.
+const PADRAO_SUPORTE = () => String(process.env.SUPORTE_WHATSAPP || '5593991935695').replace(/\D/g, '');
+
+test('publico: SUPORTE_WHATSAPP do ambiente (so digitos) vira o numero padrao', async () => {
+  const anterior = process.env.SUPORTE_WHATSAPP;
+  process.env.SUPORTE_WHATSAPP = '+55 (11) 91234-5678';
+  const db = criarDb(async (sql) => {
+    if (/plataforma_configs/.test(sql)) return [[{ config_json: JSON.stringify({ modo: 'whatsapp' }) }]];
+    if (/FROM empresa_configs/.test(sql)) return [[{ config_json: JSON.stringify({ api_url: 'http://evo', api_key: 'k', instance_name: 'e' }) }]];
+  });
+  const orig = axios.get; axios.get = async () => ({ data: [] });
+  try {
+    const c = carregar('src/controllers/suporteController.js', { db }); // o padrao e' lido no require
+    const res = criarRes(); await c.publico(criarReq(), res);
+    assert.strictEqual(res.body.whatsapp, '5511912345678'); assert.strictEqual(res.body.ativo, true);
+  } finally {
+    axios.get = orig;
+    if (anterior === undefined) delete process.env.SUPORTE_WHATSAPP; else process.env.SUPORTE_WHATSAPP = anterior;
+  }
 });
 
 // ---- Chat dentro do sistema ----
@@ -107,6 +129,6 @@ test('publico: modo chat fica ativo mesmo sem numero de WhatsApp', async () => {
   try {
     const c = carregar('src/controllers/suporteController.js', { db });
     const res = criarRes(); await c.publico(criarReq(), res);
-    assert.strictEqual(res.body.ativo, true); assert.strictEqual(res.body.modo, 'chat'); assert.strictEqual(res.body.whatsapp, null);
+    assert.strictEqual(res.body.ativo, true); assert.strictEqual(res.body.modo, 'chat'); assert.strictEqual(res.body.whatsapp, PADRAO_SUPORTE()); // sem config nem numero conectado: usa o padrao
   } finally { axios.get = orig; }
 });

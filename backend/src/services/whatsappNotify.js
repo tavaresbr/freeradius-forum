@@ -14,6 +14,7 @@
 const db = require("../../db");
 const { temRecurso } = require("../utils/assinatura");
 const { enviarMensagemDireta } = require("../controllers/whatsappController");
+const { limparTextoVar, loginUrlSeguro } = require("../utils/textoMensagemSegura");
 
 /**
  * Normaliza telefone brasileiro para o formato exigido pela Evolution API: 13 digitos (55 + DDD + numero).
@@ -278,9 +279,17 @@ async function notificarLiberacao(ctx) {
     }
 
     // 4. Montar variaveis e renderizar template
+    // Variaveis de texto que podem vir do cliente (nome etc.): sem URL, sem quebra de linha, ate 60 caracteres.
+    // Credenciais, plano e demais campos do sistema seguem como estao; login_url so com host valido.
+    const VARS_DO_SISTEMA = new Set(["username", "password", "plano", "duracao", "velocidade", "login_url", "valor", "empresa", "expira_em", "cpf"]);
+    const varsSeguras = { ...vars };
+    for (const k of Object.keys(varsSeguras)) {
+      if (k === "nome" || !VARS_DO_SISTEMA.has(k)) varsSeguras[k] = limparTextoVar(varsSeguras[k], "");
+    }
+    if ("login_url" in varsSeguras) varsSeguras.login_url = loginUrlSeguro(varsSeguras.login_url);
     const mergedVars = {
-      nome: nomeCliente || "Cliente",
-      ...vars,
+      ...varsSeguras,
+      nome: limparTextoVar(varsSeguras.nome || nomeCliente, "Cliente"),
     };
 
     const mensagemFinal = renderTemplate(config.template, mergedVars).trim();

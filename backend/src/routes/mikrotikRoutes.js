@@ -21,8 +21,15 @@ const { ipNaVpn, ipEhDePeerDaEmpresa } = require("../utils/vpnIp");
 const { ehDonoPlataforma } = require("../utils/donoPlataforma");
 const { trilhaDaEmpresa } = require("../utils/trilhaAtivacao");
 const { criarPlanoPadraoEquipamento } = require("../utils/empresaSetup");
-const { ipGatewayValido, controllerPermitido } = require("../utils/destinoGateway");
+const { ipGatewayValido, controllerPermitido, normalizar: normalizarIp } = require("../utils/destinoGateway");
 const { temColuna } = require("../utils/schemaCache");
+const { normalizarHost } = require("../utils/entradaSegura");
+
+// Dominio da plataforma para o walled garden e as URLs que o roteador baixa: SYSTEM_DOMAIN do .env; so cai no
+// Host (sanitizado, sem porta) se a variavel nao existir. O Host vem do cliente.
+function dominioDaPlataforma(req) {
+  return normalizarHost(process.env.SYSTEM_DOMAIN || req.headers?.host || "").replace(/:\d+$/, "");
+}
 
 // FreeRADIUS só lê NAS clients na inicialização: `reloadFreeRADIUS` (utils/reloadRadius) pede o restart
 // coalescido (1 por vez, no maximo 1 a cada 30 s). Escrita de equipamento tambem tem limite por usuario.
@@ -62,6 +69,10 @@ function validarGateway(body, { ipAtual } = {}) {
   }
   // O servidor conecta nesse IP e ele vira o cliente RADIUS (nas.nasname): so IP literal, nunca o
   // proprio servidor. IP ja gravado e nao alterado nao e' reavaliado (nao trava a edicao de cadastro antigo).
+  // So IPv4 literal (nasname/radacct.nasipaddress): IPv6, inclusive ::ffff:a.b.c.d e NAT64, e' recusado.
+  if (typeof ip === "string" && ip.trim() !== String(ipAtual == null ? "" : ipAtual).trim() && !net.isIPv4(ip.trim())) {
+    return { erro: "Informe um endereço IPv4." };
+  }
   if (typeof ip !== "string" || (ip.trim() !== String(ipAtual == null ? "" : ipAtual).trim() && !ipGatewayValido(ip))) {
     return { erro: "IP do equipamento inválido. Informe um endereço IP (ex.: 10.8.0.5) que não seja o do próprio servidor." };
   }
@@ -151,11 +162,17 @@ async function conferirHostControllerVpn(req, controllerUrl) {
   try { host = new URL(String(controllerUrl)).hostname.replace(/^\[|\]$/g, ""); } catch { return null; }
   if (!host) return null;
   if (net.isIPv4(host)) return conferirIpDaVpn(req, host);
-  if (net.isIP(host)) return null;
+  if (net.isIPv6(host)) {
+    // IPv6 que embute um IPv4 (::ffff:10.8.0.5, NAT64...) vale como o IPv4 dele; sem IPv4 embutido nao ha o que conferir na VPN.
+    const v4 = normalizarIp(host);
+    return net.isIPv4(v4) ? conferirIpDaVpn(req, v4) : null;
+  }
   try {
-    const enderecos = await dns.promises.lookup(host, { all: true, family: 4 });
+    const enderecos = await dns.promises.lookup(host, { all: true });
     for (const e of enderecos) {
-      const r = await conferirIpDaVpn(req, e.address);
+      const v4 = e.family === 6 ? normalizarIp(e.address) : e.address;
+      if (!net.isIPv4(v4)) continue;
+      const r = await conferirIpDaVpn(req, v4);
       if (r) return r;
     }
   } catch { /* nome que nao resolve: controllerPermitido/o teste de conexao tratam */ }
@@ -735,7 +752,7 @@ router.post("/:id/enviar-hotspot", somenteMikrotik, async (req, res) => {
 
     const [[empresa]] = await db.execute("SELECT id, slug FROM empresas WHERE id = ?", [req.empresa_id]);
 
-    const systemDomain = req.headers.host?.replace(/:\d+$/, "") || process.env.SYSTEM_DOMAIN;
+    const systemDomain = dominioDaPlataforma(req);
     const { configurarHotspot } = require("../utils/hotspotSetup");
 
     // Callback chamado a cada step - envia em tempo real via SSE
@@ -900,7 +917,7 @@ router.post("/:id/corrigir-hotspot", somenteMikrotik, async (req, res) => {
     let mensagem = "";
 
     if (acao === "enviar_status") {
-      const dominio = req.headers.host?.replace(/:\d+$/, "") || process.env.SYSTEM_DOMAIN;
+      const dominio = dominioDaPlataforma(req);
       const dst = `${await resolveHotspotHtmlDir(conn)}/status.html`;
       const buscar = (url, modo) => Promise.race([
         conn.write("/tool/fetch", [`=url=${url}`, `=dst-path=${dst}`, `=mode=${modo}`, ...(modo === "https" ? ["=check-certificate=no"] : [])]).then(() => true, () => false),
@@ -973,7 +990,7 @@ async function enviarArquivoHotspot(req, res, { arquivo, rota, rotulo }) {
     });
     await conn.connect();
 
-    const systemDomain = req.headers.host?.replace(/:\d+$/, "") || process.env.SYSTEM_DOMAIN;
+    const systemDomain = dominioDaPlataforma(req);
     // Resolve html-directory real do profile ativo (fallback: "hotspot").
     const htmlDir = await resolveHotspotHtmlDir(conn);
     const dstPath = `${htmlDir}/${arquivo}`;

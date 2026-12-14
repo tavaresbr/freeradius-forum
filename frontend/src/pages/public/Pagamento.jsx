@@ -66,6 +66,7 @@ export default function Pagamento() {
   const [trialLiberado, setTrialLiberado] = useState(false);
   const [trialLoading, setTrialLoading] = useState(false);
   const [trialErro, setTrialErro] = useState(null);
+  const [trialLimiteLocal, setTrialLimiteLocal] = useState(false); // teto de acessos gratis do local atingido
 
   // Cupom de desconto (o servidor valida e calcula; aqui so mostramos o resultado)
   const [cupomInput, setCupomInput] = useState(() => (searchParams.get("cupom") || "").toUpperCase().slice(0, 32));
@@ -335,6 +336,7 @@ export default function Pagamento() {
   const liberarTrial = async () => {
     setTrialLoading(true);
     setTrialErro(null);
+    setTrialLimiteLocal(false);
     try {
       const res = await fetch("/api/pagamentos/pix-trial", {
         method: "POST",
@@ -349,6 +351,11 @@ export default function Pagamento() {
         // O CPF ja tem tempo ativo: o servidor nao regravou nada. Silencio total (sem erro, sem laco:
         // a tentativa automatica ja foi gasta e o botao Copiar nao repete o pedido); o PIX segue na tela.
         trialSemNecessidade.current = true;
+      } else if (data.limite_local) {
+        // Teto de acessos gratis deste local: orientacao curta e sem repetir o pedido (nem pelo botao Copiar).
+        trialSemNecessidade.current = true;
+        setTrialLimiteLocal(true);
+        setTrialErro(data.message || "O acesso temporário não está disponível agora. Pague o PIX usando os dados móveis ou escolha cartão.");
       } else if (!res.ok) {
         setTrialErro(data.message || "Nao foi possivel liberar acesso free");
       } else if (data.requer_desconexao) {
@@ -690,7 +697,7 @@ export default function Pagamento() {
                 {trialErro && (
                   <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-lg">
                     <div className="text-xs text-red-800">
-                      <strong>Nao foi possivel liberar acesso free:</strong> {trialErro}
+                      {trialLimiteLocal ? trialErro : <><strong>Nao foi possivel liberar acesso free:</strong> {trialErro}</>}
                     </div>
                   </div>
                 )}

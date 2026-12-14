@@ -10,7 +10,7 @@ const { resolverUsername } = require("../utils/usernameRadius");
 const naoPerturbe = require("../utils/naoPerturbe");
 const { temRecurso, obterStatus } = require("../utils/assinatura");
 const { temColuna } = require("../utils/schemaCache");
-const { verificarSaldoRadius, cpfConfirmado } = require("../utils/leadUtils");
+const { verificarSaldoRadius } = require("../utils/leadUtils");
 const { linkPlanosDoCliente } = require("../utils/linkPlanos");
 const horario = require("../utils/horarioAtendimento");
 const cfgIa = require("../utils/iaAtendente");
@@ -18,20 +18,26 @@ const claude = require("./claudeClient");
 const iaUso = require("./iaUso");
 const auto = require("./whatsappAutomacao");
 const { limparDados } = require("./sugestaoIA");
+const { leadAutorizadoDaConversa } = require("../utils/leadAutorizadoConversa");
 
 const JANELA_HUMANO_H = 12;
 const MAX_ITERACOES = 4;
 const MAX_MSGS = 20;
+const tetoDia = require("../utils/tetoDiarioIa");
 const emAndamento = new Set(); // conversas sendo respondidas agora (evita duas respostas para mensagens simultaneas)
+// Rajada: mensagem que chega com a conversa ocupada fica "pendente" (a mais recente por conversa); quando a resposta em
+// curso termina, a conversa e processada UMA vez de novo lendo o historico atualizado (ver `processar`).
+const pendentes = new Map(); // `${empresaId}:${conversaId}` -> ultima mensagem recebida durante a resposta
+const MAX_REPROCESSOS = 3; // teto de seguranca: cada reprocesso exige uma mensagem nova do cliente, nunca ha laco sozinho
+
+/** Devolve a reserva do mes e a do teto diario (a resposta nao saiu). */
+async function devolverReserva(empresaId) {
+  tetoDia.devolver(empresaId);
+  await iaUso.devolver(empresaId);
+}
 
 const ehSair = (t) => String(t || "").trim().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]/g, "") === "sair";
 const soDigitos = (v) => String(v || "").replace(/\D/g, "");
-
-async function leadDaConversa(empresaId, conv) {
-  if (!conv?.lead_id) return null;
-  const [[l]] = await db.query("SELECT id, cpf FROM leads WHERE id = ? AND empresa_id = ?", [conv.lead_id, empresaId]);
-  return l || null;
-}
 
 // O lead da conversa e' achado tambem pelo TELEFONE (webhook), e o telefone de um cadastro nao prova que quem esta
 // no chat e' o titular do CPF: quem cadastrou o CPF de outra pessoa com o proprio numero veria saldo/pagamento dela.
@@ -41,9 +47,7 @@ async function leadDaConversa(empresaId, conv) {
 const NAO_LOCALIZADO = { situacao: "nao_localizado", encontrado: false, observacao: "Nao foi possivel localizar o cadastro deste contato com seguranca. Nao diga que o cliente nao tem cadastro: sugira falar com um atendente (chamar_atendente)." };
 async function leadAutorizado(ctx) {
   if (ctx.leadAutorizado !== undefined) return ctx.leadAutorizado;
-  const lead = await leadDaConversa(ctx.empresaId, ctx.conv);
-  const cpf = soDigitos(lead?.cpf);
-  ctx.leadAutorizado = lead && cpf.length === 11 && (await cpfConfirmado(cpf, ctx.empresaId)) ? lead : null;
+  ctx.leadAutorizado = await leadAutorizadoDaConversa(ctx.empresaId, ctx.conv); // regra compartilhada com o chatbot de menu
   return ctx.leadAutorizado;
 }
 
@@ -194,7 +198,7 @@ async function entregarAoHumano(empresaId, conv, cfg, motivo, agora = new Date()
 /**
  * @returns {Promise<{tratada: boolean, motivo?: string}>} tratada = a IA assumiu a mensagem (nao dispara a resposta automatica)
  */
-async function processar(empresaId, conversaId, m, agora = new Date()) {
+async function processarUnico(empresaId, conversaId, m, agora = new Date(), { reprocesso = false } = {}) {
   if (m.fromMe || m.tipo !== "texto" || !m.texto) return { tratada: false, motivo: "ignorada" };
   if (ehSair(m.texto)) return { tratada: false, motivo: "sair" };
   if (!claude.disponivel()) return { tratada: false, motivo: "sem_chave" };
@@ -222,10 +226,17 @@ async function processar(empresaId, conversaId, m, agora = new Date()) {
   if (Number(humano.n) > 0) return { tratada: false, motivo: "equipe_respondeu" };
   if (conv.telefone && (await naoPerturbe.estaBloqueado(empresaId, conv.telefone))) return { tratada: false, motivo: "optout" };
 
-  if (emAndamento.has(`${empresaId}:${conversaId}`)) return { tratada: true, motivo: "em_andamento" };
-  emAndamento.add(`${empresaId}:${conversaId}`);
+  const chave = `${empresaId}:${conversaId}`;
+  if (emAndamento.has(chave)) { pendentes.set(chave, m); return { tratada: true, motivo: "em_andamento" }; }
+  emAndamento.add(chave);
   let reservou = false;
+  let reservouDia = false;
   try {
+    if (reprocesso) {
+      // A resposta anterior ja pode ter lido a mensagem da rajada: so responde de novo se a ultima mensagem e' do cliente.
+      const [[ult]] = await db.query("SELECT direcao FROM whatsapp_mensagens WHERE empresa_id = ? AND conversa_id = ? AND direcao IN ('in','out') ORDER BY id DESC LIMIT 1", [empresaId, conversaId]);
+      if (!ult || ult.direcao !== "in") return { tratada: true, motivo: "ja_respondida" };
+    }
     const temIa = await temColuna("whatsapp_mensagens", "ia");
     if (temIa) {
       const [[r]] = await db.query(
@@ -254,13 +265,20 @@ async function processar(empresaId, conversaId, m, agora = new Date()) {
       await entregarAoHumano(empresaId, conv, cfg, "limite mensal de respostas da IA atingido", agora);
       return { tratada: true, motivo: "limite_mensal" };
     }
+    // Teto de seguranca por empresa por dia (vale tambem para plano ilimitado)
+    reservouDia = tetoDia.reservar(empresaId);
+    if (!reservouDia) {
+      await iaUso.devolver(empresaId); reservou = false;
+      await entregarAoHumano(empresaId, conv, cfg, "teto diário de segurança de respostas da IA atingido", agora);
+      return { tratada: true, motivo: "teto_diario" };
+    }
 
     const [linhas] = await db.query(
       "SELECT direcao, texto FROM whatsapp_mensagens WHERE empresa_id = ? AND conversa_id = ? AND direcao IN ('in','out') ORDER BY id DESC LIMIT ?",
       [empresaId, conversaId, MAX_MSGS]
     );
     const historico = montarHistorico((linhas || []).slice().reverse());
-    if (!historico.length) { await iaUso.devolver(empresaId); reservou = false; return { tratada: false, motivo: "sem_historico" }; }
+    if (!historico.length) { await devolverReserva(empresaId); reservou = false; reservouDia = false; return { tratada: false, motivo: "sem_historico" }; }
 
     const ctx = { empresaId, conv, simulado: false, transferir: null };
     const empresaNome = await nomeDaEmpresa(empresaId);
@@ -275,7 +293,7 @@ async function processar(empresaId, conversaId, m, agora = new Date()) {
     }
     if (res.falha) {
       console.warn("[ia-atendente] falha:", res.falha);
-      await iaUso.devolver(empresaId); reservou = false;
+      await devolverReserva(empresaId); reservou = false; reservouDia = false;
       await entregarAoHumano(empresaId, conv, cfg, `a IA não conseguiu responder (${res.falha})`, agora);
       return { tratada: true, motivo: "falha" };
     }
@@ -288,17 +306,37 @@ async function processar(empresaId, conversaId, m, agora = new Date()) {
     try { await enviar(empresaId, conv, texto); }
     catch (err) {
       console.warn("[ia-atendente] envio falhou:", err.message);
-      await iaUso.devolver(empresaId); reservou = false;
+      await devolverReserva(empresaId); reservou = false; reservouDia = false;
       return { tratada: false, motivo: "envio_falhou" };
     }
     return { tratada: true, motivo: "respondida" };
   } catch (err) {
     // Excecao depois da reserva da cota: devolve (a resposta nao saiu) e deixa o erro subir como antes.
     if (reservou) { reservou = false; await iaUso.devolver(empresaId).catch(() => {}); }
+    if (reservouDia) { reservouDia = false; tetoDia.devolver(empresaId); }
     throw err;
   } finally {
-    emAndamento.delete(`${empresaId}:${conversaId}`);
+    emAndamento.delete(chave);
   }
+}
+
+/**
+ * @returns {Promise<{tratada: boolean, motivo?: string}>} tratada = a IA assumiu a mensagem (nao dispara a resposta automatica)
+ * Rajada: mensagens que chegam enquanto a conversa esta sendo respondida ficam pendentes e, ao fim da resposta em curso,
+ * a conversa e processada de novo (ate MAX_REPROCESSOS vezes, uma por mensagem nova) com o historico atualizado.
+ */
+async function processar(empresaId, conversaId, m, agora = new Date()) {
+  const chave = `${empresaId}:${conversaId}`;
+  const r = await processarUnico(empresaId, conversaId, m, agora);
+  if (r.motivo === "em_andamento") return r; // marcada como pendente: quem esta respondendo cuida dela
+  for (let i = 0; i < MAX_REPROCESSOS && pendentes.has(chave); i += 1) {
+    const ultima = pendentes.get(chave);
+    pendentes.delete(chave);
+    try { await processarUnico(empresaId, conversaId, ultima, new Date(), { reprocesso: true }); }
+    catch (err) { console.warn("[ia-atendente] reprocesso da rajada falhou:", err.message); break; }
+  }
+  pendentes.delete(chave); // nada fica para tras (e o Map nao cresce)
+  return r;
 }
 
 /** Simulacao para a tela "Testar": nao envia, nao reserva cota, ferramentas com dados de exemplo. */
@@ -311,4 +349,4 @@ async function testar(empresaId, cfg, textoCliente) {
   return res;
 }
 
-module.exports = { processar, testar, executar, montarHistorico, executarFerramenta };
+module.exports = { processar, processarUnico, testar, executar, montarHistorico, executarFerramenta };

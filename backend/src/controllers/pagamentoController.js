@@ -2,10 +2,12 @@ const db = require("../../db");
 const { resolverUsername } = require("../utils/usernameRadius");
 const { getConfig } = require("../models/ConfigMercadoPago");
 const axios = require("axios");
+const { ipKeyGenerator } = require("express-rate-limit");
 const { v4: uuidv4 } = require("uuid");
 const crypto = require("crypto");
 const { validarAssinaturaWebhook } = require("../utils/mpSignature");
-const { liberarUsuario } = require("./mikrotikAPIController");
+const liberarModulo = require("./mikrotikAPIController");
+const { liberarUsuario } = liberarModulo;
 const { gerarAcessoTemporario } = require("./authTempController");
 const { obterSenhaRadius } = require("../utils/radiusPassword");
 const { bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, planoEhInterno, macJaConectado, verificarSaldoRadius } = require("../utils/leadUtils");
@@ -19,6 +21,7 @@ const { resolverCupom, registrarUsoCupom, MSG_INVALIDO: MSG_CUPOM_INVALIDO } = r
 const asaas = require("../utils/asaasClient");
 const { confirmarPagamentoAsaas, confirmarComCredencial } = require("../services/asaasPagamento");
 const { vincularPagamento: vincularIndicacao } = require("../services/indicacoes");
+const { removerAcessoSeSemOutroPagamento } = require("../utils/revogarAcessoPagamento");
 
 // Resolve empresa_id a partir do plano (para endpoints públicos)
 async function resolveEmpresaId(planoId) {
@@ -62,33 +65,63 @@ async function resolvePortalIdByMikrotik(mikrotikId, empresaId) {
   }
 }
 
+// IP de origem agrupado: IPv6 por /64 (um dispositivo troca de endereco dentro do prefixo), IPv4 como esta.
+function chaveIpOrigem(req) {
+  try { return ipKeyGenerator(String(req.ip || "?"), 64); } catch { return String(req.ip || "?"); }
+}
+
 // Teto de PIX em aberto: quem gera PIX em loop (ou so para ganhar o acesso gratis do trial a cada um)
 // enche `pagamentos` e o QR do provedor. No maximo 5 'aguardando' criados nos ultimos 30 min pelo mesmo
-// MAC ou CPF na empresa.
+// CPF na empresa. Sem CPF, pelo MAC na empresa. NAO ha mais `OR` entre CPF e MAC: com ele quem conhece o MAC
+// de outra pessoa a bloqueava gerando PIX com aquele MAC. `pagamentos.ip` e' o IP informado pelo cliente
+// (spoofavel), entao nao serve de fonte para "MAC + mesma origem"; o abuso em serie por origem e' coberto
+// pelos tetos por IP real (req.ip) abaixo.
 const MAX_PIX_ABERTOS = 5;
 async function pixEmAbertoDemais({ empresaId, mac, cpf }) {
   const cpfLimpo = String(cpf || "").replace(/\D/g, "");
   const macLimpo = String(mac || "").toLowerCase().replace(/[^0-9a-f]/g, "");
-  const conds = [];
-  const params = [empresaId];
-  if (cpfLimpo.length === 11) { conds.push("REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ?"); params.push(cpfLimpo); }
-  if (macLimpo.length === 12) { conds.push("LOWER(REPLACE(REPLACE(mac,':',''),'-','')) = ?"); params.push(macLimpo); }
-  if (!conds.length) return false;
+  let cond; let valor;
+  if (cpfLimpo.length === 11) { cond = "REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ?"; valor = cpfLimpo; }
+  else if (macLimpo.length === 12) { cond = "LOWER(REPLACE(REPLACE(mac,':',''),'-','')) = ?"; valor = macLimpo; }
+  else return false;
   const [[r]] = await db.query(
     `SELECT COUNT(*) AS n FROM pagamentos WHERE empresa_id = ? AND status = 'aguardando'
-        AND criado_em > DATE_SUB(NOW(), INTERVAL 30 MINUTE) AND (${conds.join(" OR ")})`,
-    params
+        AND criado_em > DATE_SUB(NOW(), INTERVAL 30 MINUTE) AND ${cond}`,
+    [empresaId, valor]
   );
   return Number(r?.n || 0) >= MAX_PIX_ABERTOS;
 }
 
-// Teto de acessos gratis do pix-trial por IP (req.ip) / empresa+portal em 24 h. Em memoria (zera no
-// restart do PM2, como dobTentativas): `pagamentos.ip` e' o IP informado pelo cliente (spoofavel), nao
-// serve de fonte. O teto e' alto de proposito (10): varios aparelhos do mesmo estabelecimento saem pelo
-// mesmo IP publico. So conta trial efetivamente liberado.
-const TRIALS_POR_IP_24H = 10;
+// Teto de PIX CRIADOS por IP de origem (req.ip, IPv6 por /64) e empresa: 30 em 30 min. Em memoria (zera no
+// restart). Alto de proposito: varios clientes de um estabelecimento saem pelo mesmo IP publico. Vale para
+// PIX Mercado Pago e Asaas (`gerarPagamento`).
+const MAX_PIX_CRIADOS_IP = 30;
+const JANELA_PIX_IP_MS = 30 * 60 * 1000;
+const pixCriadosPorIp = new Map(); // chave -> [timestamps]
+function pixIpRecentes(chave) {
+  const corte = Date.now() - JANELA_PIX_IP_MS;
+  const lista = (pixCriadosPorIp.get(chave) || []).filter((t) => t > corte);
+  if (lista.length) pixCriadosPorIp.set(chave, lista); else pixCriadosPorIp.delete(chave);
+  return lista;
+}
+function pixIpRegistrar(chave) {
+  const lista = pixIpRecentes(chave);
+  lista.push(Date.now());
+  pixCriadosPorIp.set(chave, lista);
+  if (pixCriadosPorIp.size > 5000) for (const k of pixCriadosPorIp.keys()) pixIpRecentes(k);
+}
+
+// Teto de acessos gratis do pix-trial por IP (req.ip, IPv6 por /64) / empresa+portal em 24 h. Em memoria (zera
+// no restart do PM2, como dobTentativas): `pagamentos.ip` e' o IP informado pelo cliente (spoofavel), nao
+// serve de fonte. Padrao 60 (estabelecimento movimentado: todos saem pelo mesmo IP publico); ajustavel por
+// PIX_TRIAL_TETO_IP (inteiro 10-1000). So conta trial efetivamente liberado.
+function tetoTrialPorIp() {
+  const n = parseInt(process.env.PIX_TRIAL_TETO_IP, 10);
+  return Number.isInteger(n) && n >= 10 && n <= 1000 ? n : 60;
+}
+const MSG_LIMITE_LOCAL = "O acesso temporário não está disponível agora neste local. Pague o PIX usando os dados móveis ou escolha cartão.";
 const trialsPorIp = new Map(); // chave -> [timestamps]
-function trialIpChave(req, pag) { return `${pag.empresa_id}:${pag.portal_id || 0}:${req.ip || "?"}`; }
+function trialIpChave(req, pag) { return `${pag.empresa_id}:${pag.portal_id || 0}:${chaveIpOrigem(req)}`; }
 function trialIpRecentes(chave) {
   const corte = Date.now() - 24 * 60 * 60 * 1000;
   const lista = (trialsPorIp.get(chave) || []).filter((t) => t > corte);
@@ -165,6 +198,11 @@ exports.gerarPagamento = async (req, res) => {
     if (await pixEmAbertoDemais({ empresaId, mac, cpf: clienteCpf })) {
       return res.status(429).json({ message: "Você já tem vários PIX em aberto. Pague um deles ou aguarde alguns minutos para gerar outro." });
     }
+    // Teto por origem (IP real, IPv6 por /64) e empresa: contorna quem troca CPF e MAC a cada PIX.
+    const chavePixIp = `${empresaId}:${chaveIpOrigem(req)}`;
+    if (pixIpRecentes(chavePixIp).length >= MAX_PIX_CRIADOS_IP) {
+      return res.status(429).json({ message: "Muitas solicitações de PIX deste local. Aguarde alguns minutos e tente novamente." });
+    }
 
     // Cupom: todo o calculo e' do servidor; codigo invalido NAO cai em cobranca cheia (o cliente decide).
     let valorCobrar = Number(plano.valor);
@@ -193,6 +231,7 @@ exports.gerarPagamento = async (req, res) => {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'aguardando', 'pix', ?, ?)
     `, [empresaId, cliente_id || null, plano.id, ip, mac, clienteCpf, plano.nome, valorCobrar, portalIdPix, clienteTelefone]);
     const pagId = insertPix.insertId;
+    pixIpRegistrar(chavePixIp);
     if (cupomAplicado) {
       if (cupomAplicado.indicacao) await vincularIndicacao(pagId, cupomAplicado, clienteCpf); // codigo de indicacao (sem cupom_id)
       else await db.query("UPDATE pagamentos SET cupom_id = ?, valor_original = ? WHERE id = ?", [cupomAplicado.cupom.id, cupomAplicado.valor_original, pagId]);
@@ -984,7 +1023,8 @@ exports.notificacaoWebhook = async (req, res) => {
     // O corpo do webhook nao e confiavel; a fonte da verdade e o pagamento buscado no MP. Mesmo assim,
     // o pagamento do MP tem que ser o MESMO registro interno (referencia e valor), senao um pagamento
     // real e barato de outra empresa/plano aprovaria um pagamento caro ainda em aberto.
-    if (existente.length > 0 && pagamento.status === "approved") {
+    const ESTORNO_MP = ["refunded", "charged_back"];
+    if (existente.length > 0 && (pagamento.status === "approved" || ESTORNO_MP.includes(pagamento.status))) {
       const ref = String(pagamento.external_reference || "").match(/^pag_(\d+)_emp_(\d+)$/);
       if (ref && (Number(ref[1]) !== Number(existente[0].id) || Number(ref[2]) !== Number(existente[0].empresa_id))) {
         console.warn(`[webhook MP] external_reference nao confere (mp_id=${mpPagamentoId}): nao aprova`);
@@ -1042,6 +1082,29 @@ exports.notificacaoWebhook = async (req, res) => {
           console.log(`webhook: matched pag_id=${internalId} via external_reference, mp_pagamento_id atualizado`);
         }
       }
+    }
+
+    // Estorno/chargeback de um pagamento nosso que estava aprovado: marca o status e remove o acesso so se o
+    // cliente nao tem outro pagamento aprovado vigente. Idempotente (UPDATE so age em 'approved').
+    if (ESTORNO_MP.includes(pagamento.status) && existente.length > 0) {
+      try {
+        const [m] = await db.query(
+          "UPDATE pagamentos SET status = ? WHERE id = ? AND empresa_id = ? AND status = 'approved'",
+          [pagamento.status, existente[0].id, existente[0].empresa_id]
+        );
+        if (m && m.affectedRows > 0) {
+          console.warn(`[webhook MP] pagamento ${existente[0].id} ${pagamento.status} (empresa=${existente[0].empresa_id}): status atualizado`);
+          const [[reg]] = await db.query(
+            "SELECT id, mac, empresa_id, cpf FROM pagamentos WHERE id = ? AND empresa_id = ?",
+            [existente[0].id, existente[0].empresa_id]
+          );
+          const removido = await removerAcessoSeSemOutroPagamento(reg, liberarModulo.removerUsuarioPorMac);
+          console.warn(`[webhook MP] estorno do pagamento ${existente[0].id}: acesso ${removido ? "removido" : "mantido (outro pagamento vigente ou sem MAC)"}`);
+        }
+      } catch (estornoErr) {
+        console.error("[webhook MP] erro ao tratar estorno:", estornoErr.message);
+      }
+      return res.sendStatus(200);
     }
 
     if (pagamento.status === "approved") {
@@ -1164,14 +1227,31 @@ exports.notificacaoWebhook = async (req, res) => {
   }
 };
 
+// Limite/pagina das listas do painel: sem `limit` devolve as 500 mais recentes; `limit` vale ate 200 e `page` (1+)
+// pagina. Continua devolvendo um ARRAY (formato que a tela Pagamentos espera).
+function limitePagina(query) {
+  const temLimit = query && query.limit !== undefined && query.limit !== "";
+  let limit = 500;
+  if (temLimit) {
+    limit = parseInt(query.limit, 10);
+    if (!Number.isInteger(limit) || limit < 1) limit = 50;
+    limit = Math.min(limit, 200);
+  }
+  let page = parseInt(query && query.page, 10);
+  if (!Number.isInteger(page) || page < 1) page = 1;
+  return { limit, offset: (page - 1) * limit };
+}
+
 exports.listarPagamentosAprovados = async (req, res) => {
   try {
+    const { limit, offset } = limitePagina(req.query);
     const [rows] = await db.query(`
       SELECT id, plano_id, nome_plano, email, valor, status, criado_em, mp_pagamento_id
       FROM pagamentos
       WHERE status = 'approved' AND empresa_id = ?
-      ORDER BY criado_em DESC
-    `, [req.empresa_id]);
+      ORDER BY criado_em DESC, id DESC
+      LIMIT ? OFFSET ?
+    `, [req.empresa_id, limit, offset]);
     res.json(rows);
   } catch (error) {
     console.error("Erro ao buscar pagamentos:", error);
@@ -1181,12 +1261,14 @@ exports.listarPagamentosAprovados = async (req, res) => {
 
 exports.listarTodosPagamentos = async (req, res) => {
   try {
+    const { limit, offset } = limitePagina(req.query);
     const [rows] = await db.query(`
       SELECT id, plano_id, nome_plano, email, valor, status, criado_em, mac, ip, mp_pagamento_id
       FROM pagamentos
       WHERE empresa_id = ?
-      ORDER BY criado_em DESC
-    `, [req.empresa_id]);
+      ORDER BY criado_em DESC, id DESC
+      LIMIT ? OFFSET ?
+    `, [req.empresa_id, limit, offset]);
     res.json(rows);
   } catch (error) {
     console.error("Erro ao buscar pagamentos:", error);
@@ -1481,12 +1563,13 @@ exports.liberarPixTrial = async (req, res) => {
     const [trials] = await db.query(
       `SELECT id, status, trial_liberado_em
          FROM pagamentos
-        WHERE (REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ? OR LOWER(mac) = LOWER(?))
+        WHERE empresa_id = ?
+          AND REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ?
           AND trial_liberado_em IS NOT NULL
           AND trial_liberado_em > DATE_SUB(NOW(), INTERVAL 24 HOUR)
           AND status <> 'approved'
         ORDER BY trial_liberado_em DESC`,
-      [cpfCliente, pag.mac || ""]
+      [pag.empresa_id, cpfCliente]
     );
 
     if (trials.length >= MAX_TRIALS_24H) {
@@ -1503,8 +1586,8 @@ exports.liberarPixTrial = async (req, res) => {
     // 3.05 Teto por IP (req.ip) do estabelecimento/portal: contorna quem troca MAC e CPF para
     //      ganhar acesso gratis em serie. Registrado so quando o trial e' de fato liberado (abaixo).
     const chaveTrialIp = trialIpChave(req, pag);
-    if (trialIpRecentes(chaveTrialIp).length >= TRIALS_POR_IP_24H) {
-      return res.status(429).json({ message: "Muitos acessos free liberados neste local hoje. Realize o pagamento para continuar navegando." });
+    if (trialIpRecentes(chaveTrialIp).length >= tetoTrialPorIp()) {
+      return res.status(429).json({ ok: false, limite_local: true, message: MSG_LIMITE_LOCAL });
     }
 
     // 3.1 Acesso do CPF ja aberto em OUTRO aparelho: gerarAcessoTemporario regravaria as credenciais

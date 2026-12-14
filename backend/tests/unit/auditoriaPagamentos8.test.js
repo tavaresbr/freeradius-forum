@@ -2,6 +2,7 @@
 // external_reference, tetos de PIX em aberto e de trial por IP, ip do corpo, limiters por IP+MAC,
 // contexto do portal sem host, planos publicos sem campos internos e logs sem CPF.
 const test = require('node:test');
+const { after } = test;
 const assert = require('node:assert');
 const path = require('node:path');
 const express = require('express');
@@ -104,7 +105,7 @@ test('/gerar: 5 PIX aguardando recentes do mesmo MAC/CPF => 429 antes de gravar'
   assert.ok(!db.calls.some((c) => /INSERT INTO pagamentos/.test(c.sql)));
   const q = db.calls.find((c) => /status = 'aguardando'/.test(c.sql));
   assert.match(q.sql, /INTERVAL 30 MINUTE/);
-  assert.deepStrictEqual(q.params, [5, '52998224725', 'aabbccddeeff']);
+  assert.deepStrictEqual(q.params, [5, '52998224725']); // CPF (sem OR com o MAC de terceiros)
 });
 test('/gerar: ip invalido do corpo vira NULL (nao e erro); ip valido segue', async () => {
   for (const [ipIn, esperado] of [['lixo<script>', null], ['', null], ['192.168.1.9', '192.168.1.9']]) {
@@ -118,7 +119,9 @@ test('/gerar: ip invalido do corpo vira NULL (nao e erro); ip valido segue', asy
 });
 
 // ---------- 4. pix-trial: teto por IP ----------
-test('pix-trial: 10 acessos gratis por IP/portal em 24 h; o 11o => 429 sem tocar no RADIUS', async () => {
+test('pix-trial: 10 acessos gratis por IP/portal em 24 h (PIX_TRIAL_TETO_IP=10); o 11o => 429 sem tocar no RADIUS', async () => {
+  process.env.PIX_TRIAL_TETO_IP = '10';
+  after(() => { delete process.env.PIX_TRIAL_TETO_IP; });
   limparSrc();
   let acessos = 0;
   let n = 0;

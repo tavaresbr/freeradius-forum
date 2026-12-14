@@ -11,6 +11,8 @@ const { instanciaConectada, enviarMensagemEstrita } = require("../controllers/wh
 const { gravarLog, normalizarTelefone, renderTemplate } = require("../services/whatsappNotify");
 const { mesclarComPadrao } = require("../utils/posCompra");
 const { reservar } = require("../services/whatsappPosCompra");
+const { envioCertamenteFalhou, criarContadorTentativas } = require("../utils/erroEnvioWhatsapp");
+const { criarTrava } = require("../utils/travaJob");
 
 const MAX_POR_RODADA = 5;
 const JANELA_MAX_DIAS = 3;
@@ -19,8 +21,8 @@ const INTERVALO_MS = [3000, 8000];
 const MAX_TENTATIVAS = 3;
 // Falhas de envio por pagamento (memoria do processo): erro transitorio (Evolution fora) devolve a reserva e tenta
 // de novo na rodada seguinte; na 3a falha o item fica como tratado (numero invalido nao e' insistido para sempre).
-const tentativas = new Map();
-let emExecucao = false;
+const tentativas = criarContadorTentativas();
+const trava = criarTrava("pos-compra", 15 * 60 * 1000);
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
 const primeiroNome = (n) => String(n || "").trim().split(/\s+/)[0] || "cliente";
@@ -65,7 +67,8 @@ async function processarEmpresa({ empresaId, pos }, dormirFn) {
         "SELECT id, nome, telefone, whatsapp_optout FROM leads WHERE empresa_id = ? AND REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ? ORDER BY id LIMIT 1", [empresaId, cpf]);
     }
     if (lead && Number(lead.whatsapp_optout) === 1) { await reservar(empresaId, "agradecimento", p.id); continue; }
-    const telefone = normalizarTelefone(p.telefone || lead?.telefone);
+    // Telefone do cadastro (lead da empresa) primeiro; o do pagamento so quando o lead nao tem telefone valido.
+    const telefone = normalizarTelefone(lead?.telefone) || normalizarTelefone(p.telefone);
     if (!telefone) { await reservar(empresaId, "agradecimento", p.id); continue; } // sem telefone: nao tenta de novo
     if (await naoPerturbe.estaBloqueado(empresaId, telefone)) { await reservar(empresaId, "agradecimento", p.id); continue; }
     if (jaNaRodada.has(telefone)) { await reservar(empresaId, "agradecimento", p.id); continue; } // varias compras do mesmo numero: 1 mensagem
@@ -75,12 +78,21 @@ async function processarEmpresa({ empresaId, pos }, dormirFn) {
     try {
       await enviarMensagemEstrita(telefone, mensagem, empresaId, numero);
       await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "pos_compra", referencia_id: p.id, status: "ok" });
+      tentativas.limpar(`${empresaId}:${p.id}`);
     } catch (err) {
       const msg = String(erroEvolution(err)).slice(0, 500);
-      await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "pos_compra", referencia_id: p.id, status: "erro", erro_msg: msg });
-      const n = (tentativas.get(p.id) || 0) + 1;
-      if (n < MAX_TENTATIVAS) { tentativas.set(p.id, n); await db.query("DELETE FROM whatsapp_pos_compra WHERE empresa_id = ? AND etapa = 'agradecimento' AND referencia_id = ?", [empresaId, p.id]).catch(() => {}); }
-      else tentativas.delete(p.id);
+      const chave = `${empresaId}:${p.id}`;
+      if (envioCertamenteFalhou(err)) {
+        await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "pos_compra", referencia_id: p.id, status: "erro", erro_msg: msg });
+        const n = tentativas.incrementar(chave);
+        if (n < MAX_TENTATIVAS) await db.query("DELETE FROM whatsapp_pos_compra WHERE empresa_id = ? AND etapa = 'agradecimento' AND referencia_id = ?", [empresaId, p.id]).catch(() => {});
+        else tentativas.limpar(chave);
+      } else {
+        // Timeout/5xx: a mensagem pode ter saido. Mantem a reserva (nao reenvia) e deixa o incerto registrado.
+        tentativas.limpar(chave);
+        await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "pos_compra", referencia_id: p.id, status: "erro", erro_msg: `envio incerto, nao reenviado: ${msg}` });
+        console.warn(`[pos-compra] envio incerto (pagamento ${p.id}), reserva mantida: ${msg}`);
+      }
     }
     enviados++;
     if (enviados < MAX_POR_RODADA) await dormirFn(intervalo());
@@ -89,8 +101,8 @@ async function processarEmpresa({ empresaId, pos }, dormirFn) {
 }
 
 async function posCompra(opts = {}) {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     let total = 0;
     for (const e of await empresasComPosCompra()) {
@@ -99,7 +111,7 @@ async function posCompra(opts = {}) {
     }
     return { enviados: total };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

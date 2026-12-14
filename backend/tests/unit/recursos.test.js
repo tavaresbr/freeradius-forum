@@ -138,7 +138,7 @@ test('rotas de recurso usam exigeRecurso (WhatsApp, promocoes, campanhas, whatsa
   assert.match(server, /exigeRecurso\('whatsapp'\), whatsappRoutes/);
   assert.match(server, /exigeRecurso\('whatsapp'\), promocaoWhatsappRoutes/);
   assert.match(server, /exigeRecurso\('campanhas'\), campanhasRoutes/);
-  assert.match(server, /verifyDownloadToken\('leads'\), exigeRecurso\('exportacao'\)/);
+  assert.match(server, /verifyDownloadToken\('leads'\), checkPermissao\('configuracoes'\), exigeRecurso\('exportacao'\)/);
   const portal = fs.readFileSync(require.resolve('../../src/routes/portalRoutes.js'), 'utf8');
   assert.match(portal, /whatsapp-preview", exigeRecurso\("whatsapp"\)/);
   assert.match(portal, /whatsapp-teste", exigeRecurso\("whatsapp"\)/);

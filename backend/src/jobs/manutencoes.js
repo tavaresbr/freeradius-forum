@@ -7,8 +7,9 @@ const { temRecurso } = require("../utils/assinatura");
 const m = require("../utils/manutencao");
 const avisoClientes = require("../services/avisoClientes");
 const naoPerturbe = require("../utils/naoPerturbe");
+const { criarTrava } = require("../utils/travaJob");
 
-let emExecucao = false;
+const trava = criarTrava("manutencoes", 15 * 60 * 1000);
 
 async function criarEnvio(mt, etapa, nomeEquipamento) {
   const modelo = etapa === "fim" ? (mt.mensagem_fim || m.MENSAGEM_FIM_PADRAO) : mt.mensagem;
@@ -42,8 +43,8 @@ async function processar(mt) {
 }
 
 async function manutencoes() {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     // Estados: agendada -> em_andamento (inicio) -> concluida (fim e, se pedido, aviso final ja reservado ou vencido)
     await db.query("UPDATE manutencoes SET status = 'em_andamento' WHERE status = 'agendada' AND inicio_em <= NOW() AND fim_em > NOW()");
@@ -64,7 +65,7 @@ async function manutencoes() {
     if (err.code !== "ER_NO_SUCH_TABLE") console.error("[manutencoes]", err.message);
     return { envios: 0 };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

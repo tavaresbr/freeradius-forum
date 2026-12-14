@@ -172,6 +172,7 @@ INSTALL_DIR="/var/www/hotspot"
 OLD_ENV="${INSTALL_DIR}/backend/.env"
 OLD_CRED="/root/hotspot-credenciais.txt"
 REINSTALACAO=0
+ADMIN_PASS_ANTIGA=""
 valor_env() { grep -E "^$1=" "$OLD_ENV" 2>/dev/null | head -n1 | cut -d= -f2- || true; }
 if [ -d "$INSTALL_DIR" ]; then
   REINSTALACAO=1
@@ -184,6 +185,7 @@ if [ -d "$INSTALL_DIR" ]; then
   if [ -f "$OLD_CRED" ]; then
     v=$(awk '/Usuario: root/{getline; print $2; exit}' "$OLD_CRED" 2>/dev/null || true); [ -n "$v" ] && MYSQL_ROOT_PASS="$v"
     v=$(awk '/POSTGRESQL/{f=1} f&&/Senha:/{print $2; exit}' "$OLD_CRED" 2>/dev/null || true); [ -n "$v" ] && POSTGRES_PASS="$v"
+    ADMIN_PASS_ANTIGA=$(awk '/LOGIN ADMIN/{f=1} f&&/Senha:/{print $2; exit}' "$OLD_CRED" 2>/dev/null || true)
   fi
   echo "  Instalacao anterior encontrada em ${INSTALL_DIR}: senhas e segredos existentes serao REAPROVEITADOS."
 fi
@@ -375,11 +377,22 @@ BACKUP_ANTIGO=""
 if [ -d "$INSTALL_DIR" ]; then
   # NAO apaga: uploads, certificados, tokens, backups e o .env antigo ficam em ${INSTALL_DIR}.bak-<data>
   BACKUP_ANTIGO="${INSTALL_DIR}.bak-$(date +%Y%m%d-%H%M%S)"
-  mv "$INSTALL_DIR" "$BACKUP_ANTIGO"
+  # a VPN para antes: o wg-easy grava em .wg-easy e a copia precisa sair consistente
+  if [ -d "${INSTALL_DIR}/infra/wireguard/.wg-easy" ] && command -v docker >/dev/null 2>&1; then
+    docker stop wg-easy >/dev/null 2>&1 || true
+  fi
+  mv "$INSTALL_DIR" "$BACKUP_ANTIGO" \
+    || error_exit "nao foi possivel mover ${INSTALL_DIR} para ${BACKUP_ANTIGO}" "Instalacao do codigo"
   echo "  ATENCAO: ${INSTALL_DIR} ja existia e foi MOVIDO (nao apagado) para:"
   echo "           ${BACKUP_ANTIGO}"
 fi
-mv hotspot_temp/hotspot "$INSTALL_DIR"
+if [ ! -d hotspot_temp/hotspot ] || ! mv hotspot_temp/hotspot "$INSTALL_DIR"; then
+  if [ -n "$BACKUP_ANTIGO" ] && [ ! -e "$INSTALL_DIR" ]; then
+    mv "$BACKUP_ANTIGO" "$INSTALL_DIR" && echo "  Instalacao anterior restaurada em ${INSTALL_DIR}"
+  fi
+  error_exit "nao foi possivel instalar o codigo novo em ${INSTALL_DIR} (hotspot_temp/hotspot)" "Instalacao do codigo"
+fi
+WG_RESTAURADO=0
 if [ -n "$BACKUP_ANTIGO" ]; then
   # restaura o que e' dado do cliente (nunca vem no pacote)
   for rel in backend/uploads backend/certificados backend/tokens backups frontend/public/uploads/logos; do
@@ -390,6 +403,20 @@ if [ -n "$BACKUP_ANTIGO" ]; then
     fi
   done
   chmod 700 "${INSTALL_DIR}/backups" 2>/dev/null || true
+  # VPN: peers e chaves do servidor (.wg-easy) e o compose (com o hash da senha do painel)
+  if [ -d "${BACKUP_ANTIGO}/infra/wireguard/.wg-easy" ]; then
+    mkdir -p "${INSTALL_DIR}/infra/wireguard/.wg-easy"
+    if cp -a "${BACKUP_ANTIGO}/infra/wireguard/.wg-easy/." "${INSTALL_DIR}/infra/wireguard/.wg-easy/"; then
+      WG_RESTAURADO=1
+      echo "  Restaurado: infra/wireguard/.wg-easy (peers e chaves da VPN)"
+    else
+      echo "  AVISO: falha ao restaurar a VPN (.wg-easy); copie a mao de ${BACKUP_ANTIGO}/infra/wireguard/.wg-easy"
+    fi
+  fi
+  if [ -f "${BACKUP_ANTIGO}/infra/wireguard/docker-compose.yml" ]; then
+    cp -a "${BACKUP_ANTIGO}/infra/wireguard/docker-compose.yml" "${INSTALL_DIR}/infra/wireguard/docker-compose.yml.anterior" \
+      && echo "  Guardado: infra/wireguard/docker-compose.yml.anterior (hash do painel reaproveitado)"
+  fi
 fi
 echo "  Instalado em /var/www/hotspot"
 
@@ -428,7 +455,26 @@ mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -e "ALTER USER 'hotspotuser'@'loca
 mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -e "GRANT ALL PRIVILEGES ON hotspot.* TO 'hotspotuser'@'localhost'; FLUSH PRIVILEGES;" \
   || echo "  ERRO: nao foi possivel conceder permissoes ao hotspotuser"
 
-if [ -f "/var/www/hotspot/backend/jobs/estrutura.sql" ]; then
+# Reinstalacao com banco ja populado: dump completo antes de qualquer coisa e NAO reimporta o schema
+# (as migrations idempotentes abaixo atualizam). Instalacao nova segue igual.
+BANCO_EXISTENTE=0
+N_TABELAS=$(mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -sN -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='hotspot'" 2>/dev/null)
+if ! [[ "$N_TABELAS" =~ ^[0-9]+$ ]]; then
+  error_exit "nao foi possivel verificar se o banco 'hotspot' ja tem dados (acesso root ao MySQL falhou)" "Banco de dados"
+fi
+if [ "$N_TABELAS" -gt 0 ]; then
+  BANCO_EXISTENTE=1
+  DUMP_ANTES="/root/hotspot-db-antes-reinstalacao-$(date +%Y%m%d-%H%M%S).sql.gz"
+  echo "  Banco 'hotspot' ja tem ${N_TABELAS} tabela(s): fazendo dump completo em ${DUMP_ANTES}..."
+  if ! ( umask 077; set -o pipefail; mysqldump --defaults-extra-file="$MYSQL_ROOT_CNF" --single-transaction --quick --routines --triggers hotspot | gzip > "$DUMP_ANTES" ); then
+    rm -f "$DUMP_ANTES"
+    error_exit "o dump do banco existente falhou; nada foi alterado no banco. O codigo antigo esta em ${BACKUP_ANTIGO:-${INSTALL_DIR}}" "Backup do banco"
+  fi
+  chmod 600 "$DUMP_ANTES"
+  echo "  Dump salvo (o schema NAO sera reimportado; as migrations atualizam o banco)"
+fi
+
+if [ "$BANCO_EXISTENTE" = "0" ] && [ -f "/var/www/hotspot/backend/jobs/estrutura.sql" ]; then
   echo "  Importando estrutura do banco..."
   mysql --defaults-extra-file="$MYSQL_APP_CNF" hotspot < /var/www/hotspot/backend/jobs/estrutura.sql 2>&1
   if [ $? -eq 0 ]; then
@@ -451,7 +497,7 @@ fi
 # ============================================================
 echo ""
 echo "==> [8/16] Configurando backend..."
-cd /var/www/hotspot/backend
+cd /var/www/hotspot/backend || error_exit "diretorio /var/www/hotspot/backend nao existe" "Backend"
 
 # umask 077: o arquivo ja nasce 0600 (sem janela legivel antes do chmod)
 umask 077
@@ -519,6 +565,11 @@ for migration in $(ls migrations/[0-9][0-9][0-9]_*.js 2>/dev/null | sort); do
 done
 
 # Senha do super admin: aleatoria (o seed traz admin123, publico). Falhou = mantem o seed e avisa.
+if [ "$BANCO_EXISTENTE" = "1" ]; then
+  # Reinstalacao: o banco e os admins ja existem; a senha atual NAO e' trocada.
+  ADMIN_PASS="${ADMIN_PASS_ANTIGA:-(inalterada: a senha do admin existente foi mantida)}"
+  echo "  Senha do admin MANTIDA (banco existente; nenhuma senha foi alterada)"
+else
 echo "  Definindo senha aleatoria do admin..."
 ADMIN_HASH=$(ADMIN_PASS="$ADMIN_PASS" node -e 'process.stdout.write(require("bcryptjs").hashSync(process.env.ADMIN_PASS, 10))' 2>/dev/null)
 if [ -n "$ADMIN_HASH" ] && echo "UPDATE admins SET password='${ADMIN_HASH}' WHERE email='admin@empresa.com'" | mysql --defaults-extra-file="$MYSQL_APP_CNF" hotspot 2>/dev/null; then
@@ -526,6 +577,7 @@ if [ -n "$ADMIN_HASH" ] && echo "UPDATE admins SET password='${ADMIN_HASH}' WHER
 else
   ADMIN_PASS="admin123"
   echo "  AVISO: nao foi possivel definir a senha do admin; a senha padrao (admin123) continua ativa. TROQUE no primeiro acesso!"
+fi
 fi
 
 echo "  Iniciando com PM2..."
@@ -540,7 +592,7 @@ echo "  Backend rodando na porta ${BACKEND_PORT}"
 # ============================================================
 echo ""
 echo "==> [9/16] Buildando frontend..."
-cd /var/www/hotspot/frontend
+cd /var/www/hotspot/frontend || error_exit "diretorio /var/www/hotspot/frontend nao existe" "Frontend"
 # Mantem o package-lock.json (build reprodutivel / sem puxar versao nova nao auditada)
 rm -rf node_modules dist
 if [ -f package-lock.json ]; then npm ci 2>&1 | tail -1; else npm install 2>&1 | tail -1; fi
@@ -628,10 +680,24 @@ WG_COMPOSE="/var/www/hotspot/infra/wireguard/docker-compose.yml"
 
 if [ "$DOCKER_OK" = true ] && [ -d "/var/www/hotspot/infra/wireguard" ]; then
 
+  # Reinstalacao: reaproveita o hash do painel do compose anterior (senha do painel nao muda)
+  WG_PASS_HASH=""
+  WG_HASH_ANTERIOR=""
+  WG_COMPOSE_ANTERIOR="/var/www/hotspot/infra/wireguard/docker-compose.yml.anterior"
+  if [ -f "$WG_COMPOSE_ANTERIOR" ]; then
+    WG_HASH_ANTERIOR=$(grep -m1 'PASSWORD_HASH=' "$WG_COMPOSE_ANTERIOR" | sed 's/.*PASSWORD_HASH=//' | tr -d ' "\r')
+  fi
+  if [ -n "$WG_HASH_ANTERIOR" ] && ! echo "$WG_HASH_ANTERIOR" | grep -q placeholder; then
+    # ja vem escapado ($$) do compose anterior
+    WG_PASS_HASH_ESC="$WG_HASH_ANTERIOR"
+    WG_PASS_HASH="reaproveitado"
+    echo "  Hash da senha do painel WireGuard reaproveitado"
+  else
   # Gerar hash bcrypt para WireGuard
   echo "  Gerando hash da senha..."
   apt install -y python3-bcrypt 2>/dev/null | tail -1
-  WG_PASS_HASH=$(python3 -c "import bcrypt; print(bcrypt.hashpw(b'${WG_PASS}', bcrypt.gensalt(12)).decode())" 2>/dev/null || echo "")
+  WG_PASS_HASH=$(WG_PASS="$WG_PASS" python3 -c "import os,bcrypt; print(bcrypt.hashpw(os.environ['WG_PASS'].encode(), bcrypt.gensalt(12)).decode())" 2>/dev/null || echo "")
+  fi
 
   if [ -z "$WG_PASS_HASH" ]; then
     echo "  AVISO: Nao conseguiu gerar hash bcrypt."
@@ -642,11 +708,16 @@ if [ "$DOCKER_OK" = true ] && [ -d "/var/www/hotspot/infra/wireguard" ]; then
     echo "  Hash gerado com sucesso"
   fi
 
-  # Escapar $ -> $$ para docker-compose
-  WG_PASS_HASH_ESC=$(echo "$WG_PASS_HASH" | sed 's/\$/\$\$/g')
+  # Escapar $ -> $$ para docker-compose (o hash reaproveitado ja vem escapado)
+  if [ "$WG_PASS_HASH" != "reaproveitado" ]; then
+    WG_PASS_HASH_ESC=$(echo "$WG_PASS_HASH" | sed 's/\$/\$\$/g')
+  fi
 
-  # Limpar configs do servidor anterior
-  rm -rf /var/www/hotspot/infra/wireguard/.wg-easy
+  # Limpar configs do servidor anterior SO em instalacao nova: na reinstalacao os peers e as
+  # chaves do servidor (.wg-easy) foram restaurados e apaga-los desconectaria todos os roteadores.
+  if [ "$WG_RESTAURADO" != "1" ]; then
+    rm -rf /var/www/hotspot/infra/wireguard/.wg-easy
+  fi
 
   # Escrever docker-compose com placeholder (sem heredoc para evitar problemas de $)
   if [ "$INSTALL_MODE" = "1" ]; then
@@ -703,7 +774,7 @@ WGEOF
 
   echo "  Hash no arquivo: $(grep PASSWORD_HASH "$WG_COMPOSE" | sed 's/.*PASSWORD_HASH=//')"
 
-  cd /var/www/hotspot/infra/wireguard
+  cd /var/www/hotspot/infra/wireguard || error_exit "diretorio infra/wireguard nao existe" "WireGuard"
   echo "  Baixando imagem WireGuard..."
   docker compose pull 2>&1 | tail -1
   docker compose up -d 2>&1
@@ -711,7 +782,8 @@ WGEOF
     echo "  WireGuard iniciado"
     sleep 3
     # Testar login
-    WG_TEST=$(curl -s -X POST http://localhost:${WG_PANEL_PORT}/api/session -H "Content-Type: application/json" -d "{\"password\":\"${WG_PASS}\"}" 2>/dev/null || echo "")
+    # senha pela entrada padrao (-d @-): nunca no argv (aparece em ps)
+    WG_TEST=$(printf '{"password":"%s"}' "$WG_PASS" | curl -s -X POST "http://localhost:${WG_PANEL_PORT}/api/session" -H "Content-Type: application/json" -d @- 2>/dev/null || echo "")
     if echo "$WG_TEST" | grep -q '"success":true'; then
       echo "  Login WireGuard OK"
     else
@@ -1035,6 +1107,12 @@ fi
 echo ""
 echo "==> [16/16] Salvando credenciais..."
 CRED_FILE="/root/hotspot-credenciais.txt"
+# o arquivo antigo (se existir) vira copia 0600 antes de ser reescrito; o novo nasce 0600
+if [ -f "$CRED_FILE" ]; then
+  chmod 600 "$CRED_FILE"
+  cp -p "$CRED_FILE" "${CRED_FILE}.bak-$(date +%Y%m%d-%H%M%S)" 2>/dev/null && chmod 600 "${CRED_FILE}".bak-* 2>/dev/null
+fi
+umask 077
 MODE_LABEL=$([ "$INSTALL_MODE" = "1" ] && echo "VPS IP publico" || echo "Atras de Traefik")
 cat > "$CRED_FILE" <<EOF
 ============================================================
@@ -1088,6 +1166,7 @@ LOGIN ADMIN:
 ============================================================
 EOF
 chmod 600 "$CRED_FILE"
+umask 022
 echo "  Salvo em ${CRED_FILE}"
 
 # ============================================================

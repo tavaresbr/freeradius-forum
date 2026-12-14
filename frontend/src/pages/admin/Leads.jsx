@@ -87,7 +87,8 @@ function Campo({ label, children, className = "" }) {
 }
 
 export default function Leads({ embutido = false }) {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const podeExportar = hasPermission("configuracoes", "ver"); // exportar a base: so Administrador
   const { empresaSlug } = useParams();
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -385,6 +386,10 @@ export default function Leads({ embutido = false }) {
       const r = await fetch(`${API}/api/auth/download-token?para=leads`, {
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (r.status === 403) {
+        alert("Somente um Administrador pode exportar a base de clientes.");
+        return;
+      }
       if (!r.ok) throw new Error("token");
       const { token: dl } = await r.json();
       window.open(`${API}/api/leads/export?token=${dl}`, "_blank");
@@ -423,12 +428,14 @@ export default function Leads({ embutido = false }) {
             >
               Importar (SGP / planilha)
             </Link>
-            <button
-              onClick={handleExport}
-              className="px-4 py-2 bg-[#1a1d27] border border-gray-800 text-gray-300 rounded-lg hover:bg-[#252b3b] transition-colors text-sm cursor-pointer"
-            >
-              Exportar CSV
-            </button>
+            {podeExportar && (
+              <button
+                onClick={handleExport}
+                className="px-4 py-2 bg-[#1a1d27] border border-gray-800 text-gray-300 rounded-lg hover:bg-[#252b3b] transition-colors text-sm cursor-pointer"
+              >
+                Exportar CSV
+              </button>
+            )}
             <button
               onClick={abrirNovo}
               className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm cursor-pointer"

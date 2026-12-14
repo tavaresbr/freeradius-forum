@@ -11,7 +11,8 @@ const { notificarLiberacao } = require("../services/whatsappNotify");
 const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
 const { resolverApDoContexto } = require("../utils/apInfo");
 const { tratarSessaoAtiva } = require("../utils/sessaoAtiva");
-const { normalizarMac } = require("../utils/entradaSegura");
+const { normalizarMac, normalizarIp } = require("../utils/entradaSegura");
+const { montarLoginUrl } = require("../utils/textoMensagemSegura");
 const { temColuna } = require("../utils/schemaCache");
 const { gerarContatos, FORMATOS: FORMATOS_CONTATOS } = require("../utils/exportarContatos");
 
@@ -19,7 +20,8 @@ exports.lgpdLogin = async (req, res) => {
   try {
     const { cpf, aceite, mac, ip: ipBody, email, nome, telefone, mikrotik_id, data_nascimento } = req.body;
     // IP do cliente e' opcional: o AP Intelbras, por ex., manda o IP do proprio AP (nao do cliente).
-    const ip = ipBody || null;
+    // IP do corpo so vale se for IP de verdade (invalido vira NULL, nao 400) e NUNCA vira host de login/gateway.
+    const ip = normalizarIp(ipBody) || null;
 
     if (aceite === undefined || !mac) {
       return res.status(400).json({ message: "Dados obrigatórios faltando" });
@@ -111,7 +113,7 @@ exports.lgpdLogin = async (req, res) => {
 
         const saldo = verificado ? await verificarSaldoRadius(username) : { temSaldo: false };
         if (saldo.temSaldo) {
-          const gatewaySaldo = plano.end_hotspot || ip || null;
+          const gatewaySaldo = plano.end_hotspot || null;
           return res.json({
             success: true,
             gateway: gatewaySaldo,
@@ -195,8 +197,8 @@ exports.lgpdLogin = async (req, res) => {
       [empresaId, username, plano.id, plano.mikrotik_id]
     );
 
-    const gateway = plano.end_hotspot || ip || null;
-    const loginUrl = gateway ? `http://${gateway}/login?username=${username}&password=${senha}` : "";
+    const gateway = plano.end_hotspot || null; // nunca o `ip` do corpo (host de login so do equipamento)
+    const loginUrl = montarLoginUrl(gateway, username, senha);
 
     // Resolver portal_id LGPD da empresa para notificacao WhatsApp
     let portalId = null;
@@ -460,7 +462,8 @@ exports.exportarLgpdCSV = async (req, res) => {
 
 exports.lgpdCadastro = async (req, res) => {
   try {
-    const { cpf, aceite, mac, ip, nome, telefone, email, mikrotik_id, data_nascimento } = req.body;
+    const { cpf, aceite, mac, ip: ipBody, nome, telefone, email, mikrotik_id, data_nascimento } = req.body;
+    const ip = normalizarIp(ipBody) || null;
 
     if (!cpf || aceite === undefined) {
       return res.status(400).json({ message: "CPF e aceite são obrigatórios" });

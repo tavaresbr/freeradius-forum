@@ -198,8 +198,14 @@ async function registrarMensagem(empresaId, data, numeroId = 0) {
   }
   if (m.midia) {
     // Falha ao baixar nao perde a mensagem: o painel tenta de novo ao abrir a midia.
-    try { await baixarMidia(empresaId, { id: ins.insertId, wa_id: m.waId, midia_mime: m.midia.mime }); }
-    catch (err) { console.warn("[atendimento] midia nao baixada:", err?.response?.status || err.message); }
+    // Semaforo global + cota diaria por empresa: o que ficar de fora segue com midia_path NULL (download sob demanda).
+    const aviso = (err) => console.warn("[atendimento] midia nao baixada:", err?.response?.status || err.message);
+    try {
+      const lim = midiaUtil.baixarComLimite(empresaId, () => baixarMidia(empresaId, { id: ins.insertId, wa_id: m.waId, midia_mime: m.midia.mime }));
+      if (lim.estado === "rodando") await lim.promessa.catch(aviso);
+      else if (lim.estado === "enfileirada") lim.promessa.catch(aviso); // nao segura o webhook esperando a fila
+      else console.warn(`[atendimento] midia nao baixada agora (${lim.estado === "cota" ? "cota diaria da empresa" : "fila cheia"}); fica para o download sob demanda`);
+    } catch (err) { aviso(err); }
   }
   return { conversaId };
 }
@@ -237,6 +243,7 @@ async function baixarMidia(empresaId, msg) {
   const buf = Buffer.from(b64, "base64");
   const arq = midiaUtil.validarArquivo(buf, r.data?.mimetype || msg.midia_mime, null);
   const rel = await midiaUtil.salvarArquivo(empresaId, buf, arq.ext);
+  midiaUtil.registrarBytesBaixados(empresaId, buf.length);
   await db.query(
     "UPDATE whatsapp_mensagens SET midia_path = ?, midia_mime = ? WHERE id = ? AND empresa_id = ?",
     [rel, arq.mime, msg.id, empresaId]

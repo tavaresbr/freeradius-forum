@@ -5,7 +5,7 @@ const { idSeguro } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 const jwt = require("jsonwebtoken");
-const { criarBackupInterno, executar, tomarTrava, liberarTrava } = require("./systemBackupController.internal");
+const { criarBackupInterno, executar, tomarTrava, liberarTrava, liberarTravaApos, envFrontend, reiniciarApp } = require("./systemBackupController.internal");
 const { ehDonoPlataforma } = require("../utils/donoPlataforma");
 
 const PROJECT_ROOT = "/var/www/hotspot";
@@ -143,6 +143,7 @@ async function restaurarBackup(req, res) {
     // --- Rebuild frontend ---
     await executar("npm", ["run", "build"], {
       cwd: path.join(PROJECT_ROOT, "frontend"),
+      env: envFrontend(),
       timeout: 10 * 60 * 1000,
     });
 
@@ -154,8 +155,9 @@ async function restaurarBackup(req, res) {
 
     // Restart PM2 after response is sent
     manterTrava = true;
+    liberarTravaApos("restore");
     setTimeout(() => {
-      executar("pm2", ["restart", "all"], { timeout: 60000 })
+      reiniciarApp()
         .catch((restartErr) => {
           console.error("Erro ao reiniciar PM2:", restartErr);
           liberarTrava("restore");

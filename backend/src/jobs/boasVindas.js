@@ -5,11 +5,12 @@
 const db = require("../../db");
 const { enviarBoasVindas, enviarLembreteAtivacao, obterConfig, plataformaId } = require("../services/boasVindasEmpresa");
 const { temColuna } = require("../utils/schemaCache");
+const { criarTrava } = require("../utils/travaJob");
 
 const MAX_POR_RODADA = 5;
 const INTERVALO_MS = [3000, 8000];
 const REPETIR_APOS_MS = 60 * 60 * 1000; // empresa que falhou (ou nao enviou) so e tentada de novo depois de 1 h
-let emExecucao = false;
+const trava = criarTrava("boas-vindas", 15 * 60 * 1000);
 // empresa -> momento da ultima tentativa que nao enviou (memoria do processo). Sem isso as pendentes que falham
 // sempre (telefone ruim, etc.) ocupavam o LIMIT de cada rodada por 24 h e travavam as demais.
 const ultimaTentativa = { boasVindas: new Map(), lembrete: new Map() };
@@ -24,8 +25,8 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
 
 async function boasVindas() {
-  if (emExecucao) return;
-  emExecucao = true;
+  if (!trava.tentar()) return;
+  const geracao = trava.ultima;
   try {
     if (!(await temColuna("empresas", "boas_vindas_em"))) return;
     const cfg = await obterConfig();
@@ -73,7 +74,7 @@ async function boasVindas() {
   } catch (err) {
     console.error("[boasVindas] erro:", err.message);
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

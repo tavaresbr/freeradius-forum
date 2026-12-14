@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Link, useParams } from "react-router-dom";
 import Moldura from "../../components/admin/Moldura";
+import { useAuth } from "../../contexts/AuthContext";
 
 const API = "";
 const inputCls = "w-full px-3 py-2 bg-[#0f111a] border border-gray-800 rounded-lg text-gray-200 focus:outline-none focus:border-blue-800 text-sm";
@@ -347,6 +348,7 @@ function Exportar({ token }) {
     setMsg({ tipo: "", texto: "" });
     try {
       const t = await fetch(`${API}/api/auth/download-token?para=leads`, { headers: { Authorization: `Bearer ${token}` } });
+      if (t.status === 403) throw new Error("Somente um Administrador pode exportar contatos.");
       if (!t.ok) throw new Error("Sessão expirada. Faça login novamente.");
       const { token: dl } = await t.json();
       const qs = new URLSearchParams({ token: dl, formato });
@@ -408,6 +410,8 @@ function Exportar({ token }) {
 
 export default function ImportarClientes({ embutido = false }) {
   const { empresaSlug } = useParams();
+  const { hasPermission } = useAuth();
+  const podeExportar = hasPermission("configuracoes", "ver"); // exportar contatos: so Administrador
   const [origem, setOrigem] = useState("planilha");
   const [campos, setCampos] = useState([]);
   const token = localStorage.getItem("admin_token");
@@ -431,7 +435,7 @@ export default function ImportarClientes({ embutido = false }) {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {[["planilha", "Planilha (CSV / XLSX)"], ["sgp", "SGP (API)"], ["whatsapp", "WhatsApp"], ["google", "Google Contatos"], ["outlook", "Outlook"], ["icloud", "iCloud"], ["exportar", "Exportar contatos"]].map(([k, rot]) => (
+          {[["planilha", "Planilha (CSV / XLSX)"], ["sgp", "SGP (API)"], ["whatsapp", "WhatsApp"], ["google", "Google Contatos"], ["outlook", "Outlook"], ["icloud", "iCloud"], ["exportar", "Exportar contatos"]].filter(([k]) => k !== "exportar" || podeExportar).map(([k, rot]) => (
             <button
               key={k}
               onClick={() => setOrigem(k)}
@@ -449,7 +453,7 @@ export default function ImportarClientes({ embutido = false }) {
           : origem === "google" ? <Google token={token} />
           : origem === "outlook" ? <Outlook token={token} />
           : origem === "icloud" ? <Icloud token={token} />
-          : origem === "exportar" ? <Exportar token={token} />
+          : origem === "exportar" && podeExportar ? <Exportar token={token} />
           : <Sgp empresaSlug={empresaSlug} />}
       </div>
     </Moldura>

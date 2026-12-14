@@ -211,12 +211,18 @@ app.get('/api/auth/download-token', auth, tenant, exigeAssinatura, (req, res, ne
   if (!MODULOS_DOWNLOAD.includes(String(req.query.para || ''))) {
     return res.status(400).json({ error: 'Modulo de download invalido' });
   }
-  return checkPermissao(String(req.query.para))(req, res, next);
+  const modulo = String(req.query.para);
+  // Token de leads so serve a exportacoes (leads/lgpd): so Administrador (configuracoes),
+  // nao o Usuario Padrao que tem apenas leads.ver.
+  if (modulo === 'leads') {
+    return checkPermissao('configuracoes')(req, res, () => checkPermissao('leads')(req, res, next));
+  }
+  return checkPermissao(modulo)(req, res, next);
 }, issueDownloadToken);
-app.get('/api/leads/export', verifyDownloadToken('leads'), exigeRecurso('exportacao'), leadCtrlDl.exportarLeadsCSV);
-app.get('/api/leads/export-contatos', verifyDownloadToken('leads'), exigeRecurso('exportacao'), leadCtrlDl.exportarContatos);
-app.get('/api/lgpd/export', verifyDownloadToken('leads'), require('./src/controllers/lgpdController').exportarLgpdCSV);
-app.get('/api/lgpd/export-contatos', verifyDownloadToken('leads'), exigeRecurso('exportacao'), require('./src/controllers/lgpdController').exportarContatosLgpd);
+app.get('/api/leads/export', verifyDownloadToken('leads'), checkPermissao('configuracoes'), exigeRecurso('exportacao'), leadCtrlDl.exportarLeadsCSV);
+app.get('/api/leads/export-contatos', verifyDownloadToken('leads'), checkPermissao('configuracoes'), exigeRecurso('exportacao'), leadCtrlDl.exportarContatos);
+app.get('/api/lgpd/export', verifyDownloadToken('leads'), checkPermissao('configuracoes'), require('./src/controllers/lgpdController').exportarLgpdCSV);
+app.get('/api/lgpd/export-contatos', verifyDownloadToken('leads'), checkPermissao('configuracoes'), exigeRecurso('exportacao'), require('./src/controllers/lgpdController').exportarContatosLgpd);
 app.get('/api/portais/:id/preview', verifyDownloadToken('portais'), portalCtrlDl.previewPortal);
 
 app.use('/api/planos', auth, tenant, exigeAssinatura, checkPermissao('planos'), planRoutes)
@@ -234,6 +240,8 @@ app.use("/api/promocoes-whatsapp", auth, tenant, exigeAssinatura, checkPermissao
 app.use("/api/alertas-equipamentos", auth, tenant, exigeAssinatura, checkPermissao('mikrotiks'), exigeRecurso('whatsapp'), require("./src/routes/alertaEquipamentosRoutes"));
 app.use("/api/auditoria", auth, tenant, exigeAssinatura, checkPermissao('configuracoes'), require("./src/routes/auditoriaRoutes"));
 app.use("/api/limpeza", auth, tenant, exigeAssinatura, checkPermissao('configuracoes'), limpezaRoutes);
+// Exportacao dos logs RADIUS (dados pessoais em massa): so Administrador.
+app.use("/api/radius-logs/export", auth, tenant, exigeAssinatura, checkPermissao('configuracoes'));
 app.use("/api/radius-logs", auth, tenant, exigeAssinatura, checkPermissao('sessoeslog'), radiusLogsRoutes);
 app.use("/api/admins", auth, tenant, exigeAssinatura, checkPermissao('usuarios'), adminUserRoutes);
 app.use("/api/wireguard", auth, tenant, exigeAssinatura, checkPermissao('vpn'), wireguardRoutes);

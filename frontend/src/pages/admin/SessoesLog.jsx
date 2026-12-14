@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import AdminLayout from "../../components/admin/AdminLayout";
 import { Download, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
 
 function formatBytes(bytes) {
   if (bytes === null || bytes === undefined || bytes === 0) return "0 B";
@@ -38,6 +39,8 @@ function fmtDateTime(iso) {
 }
 
 export default function SessoesLog() {
+  const { hasPermission } = useAuth();
+  const podeExportar = hasPermission("configuracoes", "ver"); // exportar: so Administrador
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
@@ -122,7 +125,11 @@ export default function SessoesLog() {
     const a = document.createElement("a");
     // Use fetch to include auth header, then trigger download
     fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => res.blob())
+      .then((res) => {
+        if (res.status === 403) throw new Error("Somente um Administrador pode exportar os logs.");
+        if (!res.ok) throw new Error("Não foi possível exportar.");
+        return res.blob();
+      })
       .then((blob) => {
         const blobUrl = URL.createObjectURL(blob);
         a.href = blobUrl;
@@ -130,7 +137,7 @@ export default function SessoesLog() {
         a.click();
         URL.revokeObjectURL(blobUrl);
       })
-      .catch((err) => console.error("Erro ao exportar CSV:", err));
+      .catch((err) => { console.error("Erro ao exportar CSV:", err); alert(err.message || "Não foi possível exportar."); });
   };
 
   const inputClass =
@@ -141,13 +148,15 @@ export default function SessoesLog() {
       <div className="p-6 bg-[#0f111a] min-h-screen text-white">
         <div className="flex items-center justify-between mb-4">
           <h1 className="text-2xl font-bold">Sessoes RADIUS</h1>
-          <button
-            onClick={exportCSV}
-            className="flex items-center gap-2 px-4 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 text-sm"
-            title="Exportar CSV"
-          >
-            <Download className="w-4 h-4" /> Exportar CSV
-          </button>
+          {podeExportar && (
+            <button
+              onClick={exportCSV}
+              className="flex items-center gap-2 px-4 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 text-sm"
+              title="Exportar CSV"
+            >
+              <Download className="w-4 h-4" /> Exportar CSV
+            </button>
+          )}
         </div>
 
         {/* Search Form */}

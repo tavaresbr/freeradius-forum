@@ -29,6 +29,9 @@ async function fecharConexao(conn) {
  * So reconhece quando o stack passa pela node-routeros E (codigo de rede OU mensagem do `!empty`/UNKNOWNREPLY).
  */
 const CODIGOS_SOCKET = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ECONNREFUSED", "EHOSTUNREACH", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN", "ECONNABORTED"]);
+// `errno` das RosException da node-routeros (roteador mudo, login recusado, stream/conexao fechados). So contam com
+// o stack da lib (checado abaixo): um roteador que nao responde (SOCKTMOUT) nao pode derrubar o processo.
+const ERRNO_ROSEXCEPTION = new Set(["SOCKTMOUT", "CANTLOGIN", "STREAMCLOSD", "ALRDYCLOSNG", "ALRDYCONNECTING", "ALRDYSTREAMING", "CANTWRTWHLSTRMG", "UNREGISTEREDTAG", "REFNOTFND"]);
 function erroDeSocketRouterOS(err) {
   if (!err) return false;
   // So vale se o erro nasceu DENTRO da node-routeros: um ECONNREFUSED do MySQL (ou de qualquer outro
@@ -36,7 +39,7 @@ function erroDeSocketRouterOS(err) {
   const stack = String(err.stack || "");
   if (!stack.includes("node-routeros")) return false;
   const codigo = String(err.code || err.errno || "").toUpperCase();
-  if (CODIGOS_SOCKET.has(codigo)) return true;
+  if (CODIGOS_SOCKET.has(codigo) || ERRNO_ROSEXCEPTION.has(codigo)) return true;
   return erroEmptyRouterOS(err);
 }
 
@@ -47,4 +50,4 @@ function erroEmptyRouterOS(err) {
   return !!(err.message && String(err.message).includes("!empty"));
 }
 
-module.exports = { criarConexao, fecharConexao, erroDeSocketRouterOS, erroEmptyRouterOS, CODIGOS_SOCKET };
+module.exports = { ERRNO_ROSEXCEPTION, criarConexao, fecharConexao, erroDeSocketRouterOS, erroEmptyRouterOS, CODIGOS_SOCKET };

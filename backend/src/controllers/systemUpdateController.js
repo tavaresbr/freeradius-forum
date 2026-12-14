@@ -6,7 +6,7 @@ const { idSeguro, resolverArquivoUpdate } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 const axios = require("axios");
-const { criarBackupInterno, executar, tomarTrava, liberarTrava } = require("./systemBackupController.internal");
+const { criarBackupInterno, executar, tomarTrava, liberarTrava, liberarTravaApos, envFrontend, reiniciarApp } = require("./systemBackupController.internal");
 const { conferirAssinatura, urlServidorSegura } = require("../utils/assinaturaUpdate");
 
 const PROJECT_ROOT = "/var/www/hotspot";
@@ -318,6 +318,7 @@ async function aplicarAtualizacaoInterno(req, res) {
       try {
         await executar("npm", ["install"], {
           cwd: path.join(PROJECT_ROOT, "frontend"),
+          env: envFrontend(),
           timeout: TIMEOUT_NPM,
         });
         await logApply(update_id, "npm_frontend", "ok", "npm install frontend concluido");
@@ -333,6 +334,7 @@ async function aplicarAtualizacaoInterno(req, res) {
       try {
         await executar("npm", ["run", "build"], {
           cwd: path.join(PROJECT_ROOT, "frontend"),
+          env: envFrontend(),
           timeout: TIMEOUT_BUILD,
         });
         await logApply(update_id, "build", "ok", "Build concluido");
@@ -361,8 +363,10 @@ async function aplicarAtualizacaoInterno(req, res) {
     });
 
     // Restart PM2 after response is sent
+    // Se o processo nao reiniciar, a trava expira sozinha 15 min depois de terminado.
+    liberarTravaApos("apply");
     setTimeout(() => {
-      executar("pm2", ["restart", "all"], { timeout: 60000 }).catch((restartErr) => {
+      reiniciarApp().catch((restartErr) => {
         console.error("Erro ao reiniciar PM2:", restartErr);
         liberarTrava("apply");
       });

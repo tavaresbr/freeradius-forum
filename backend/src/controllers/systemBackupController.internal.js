@@ -97,10 +97,78 @@ function liberarTrava(nome) {
 }
 function travaEmAndamento() { return travaAtual; }
 
+// Se o processo nao reiniciar depois de um apply/restore (fora do PM2, ou restart que nao pegou
+// este processo) a trava ficaria presa para sempre. Depois de TERMINADO, ela expira sozinha.
+const TRAVA_EXPIRA_MS = 15 * 60 * 1000;
+function liberarTravaApos(nome, ms = TRAVA_EXPIRA_MS) {
+  const t = setTimeout(() => {
+    if (travaAtual === nome) {
+      console.warn(`[trava] "${nome}" expirou apos ${Math.round(ms / 60000)} min sem o processo reiniciar; liberando`);
+      travaAtual = null;
+    }
+  }, ms);
+  if (t.unref) t.unref();
+  return t;
+}
+
+// Variaveis de ambiente do FRONTEND: o PM2 roda com NODE_ENV=production e `npm install` assim
+// REMOVE as devDependencies (vite/tailwind), quebrando o build.
+function envFrontend() {
+  return { ...process.env, NODE_ENV: "development" };
+}
+
+// So o app do hotspot (nunca `pm2 restart all`, que derruba outros apps do servidor).
+function nomeAppPm2() {
+  const n = String(process.env.PM2_APP_NAME || "").trim();
+  return /^[A-Za-z0-9_.-]{1,64}$/.test(n) ? n : "hotspot-api";
+}
+async function reiniciarApp() {
+  const nome = nomeAppPm2();
+  try {
+    await executar("pm2", ["restart", nome], { timeout: 60000 });
+  } catch (e) {
+    console.warn(`[pm2] restart de "${nome}" falhou (${e && e.message}); tentando "restart all"`);
+    await executar("pm2", ["restart", "all"], { timeout: 60000 });
+  }
+}
+
 const MODO_DIR = 0o700;
 const MODO_ARQ = 0o600;
 const TIMEOUT_DUMP = 30 * 60 * 1000;
 const TIMEOUT_TAR = 30 * 60 * 1000;
+
+function backupsParaManter() {
+  const n = parseInt(process.env.BACKUP_MANTER, 10);
+  return Number.isInteger(n) ? Math.max(3, n) : 10;
+}
+
+/**
+ * Apaga os backups mais antigos, mantendo os N mais recentes (BACKUP_MANTER, padrao 10, minimo 3).
+ * So remove diretorios DENTRO de BACKUPS_DIR e nunca o backup recem-criado (idNovo).
+ */
+async function aplicarRetencao(idNovo) {
+  const manter = backupsParaManter();
+  const [rows] = await db.execute("SELECT id, db_dump_path FROM system_backups ORDER BY id DESC");
+  if (!Array.isArray(rows)) return 0;
+  const raiz = path.resolve(BACKUPS_DIR) + path.sep;
+  let removidos = 0;
+  for (const b of rows.slice(manter)) {
+    if (Number(b.id) === Number(idNovo)) continue;
+    const dir = b.db_dump_path ? path.resolve(path.dirname(b.db_dump_path)) : null;
+    if (dir && dir.startsWith(raiz)) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {
+        console.error(`[backup] nao removeu ${dir}:`, e.message);
+        continue;
+      }
+    } else if (dir) {
+      continue; // caminho fora da pasta de backups: nunca apaga
+    }
+    await db.execute("DELETE FROM system_backups WHERE id = ?", [b.id]);
+    removidos++;
+  }
+  if (removidos) console.log(`[backup] retencao: ${removidos} backup(s) antigo(s) removido(s), mantidos ${manter}`);
+  return removidos;
+}
 
 /**
  * Internal helper — creates a backup without req/res.
@@ -144,7 +212,7 @@ async function criarBackupInterno(updateId, tipo) {
 
   // senha por variavel de ambiente: nunca na linha de comando (aparece em ps e nas mensagens de erro)
   try {
-    await executar("mysqldump", ["-h", host, "-P", String(port), "-u", String(user), `--result-file=${dbDumpPath}`, String(dbName)], {
+    await executar("mysqldump", ["-h", host, "-P", String(port), "-u", String(user), "--single-transaction", "--quick", `--result-file=${dbDumpPath}`, String(dbName)], {
       env: { ...process.env, MYSQL_PWD: password || "" },
       timeout: TIMEOUT_DUMP,
       umask077: true,
@@ -184,6 +252,12 @@ async function criarBackupInterno(updateId, tipo) {
     [updateId || null, tipoFinal, dbDumpPath, filesZipPath]
   );
 
+  try {
+    await aplicarRetencao(result.insertId);
+  } catch (e) {
+    console.error("[backup] retencao falhou:", e && e.message);
+  }
+
   return {
     backupId: result.insertId,
     backupDir,
@@ -192,4 +266,4 @@ async function criarBackupInterno(updateId, tipo) {
   };
 }
 
-module.exports = { criarBackupInterno, executar, tomarTrava, liberarTrava, travaEmAndamento, BACKUPS_DIR, PROJECT_ROOT };
+module.exports = { criarBackupInterno, executar, tomarTrava, liberarTrava, travaEmAndamento, liberarTravaApos, envFrontend, nomeAppPm2, reiniciarApp, aplicarRetencao, backupsParaManter, TRAVA_EXPIRA_MS, BACKUPS_DIR, PROJECT_ROOT };

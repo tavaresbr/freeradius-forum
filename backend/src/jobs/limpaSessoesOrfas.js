@@ -16,16 +16,17 @@
  */
 require('dotenv').config({ path: require('path').join(__dirname, '..', '..', '.env') });
 const db = require('../../db');
+const { criarTrava } = require('../utils/travaJob');
 
 const LIMITE_MIKROTIK_MIN = 15;
 const LIMITE_OUTROS_HORAS = 24;
 
 // Trava: uma rodada por vez.
-let emExecucao = false;
+const trava = criarTrava("limpa-sessoes-orfas", 30 * 60 * 1000);
 
 async function limpaSessoesOrfas() {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     const [result] = await db.query(
       `UPDATE radacct
@@ -56,7 +57,7 @@ async function limpaSessoesOrfas() {
     console.error('[limpaSessoesOrfas] Erro:', err);
     throw err;
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

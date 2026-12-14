@@ -1,5 +1,6 @@
 "use strict";
-const { urlHttpSegura, normalizarMac } = require("../utils/entradaSegura");
+const { urlHttpSegura, normalizarMac, normalizarIp } = require("../utils/entradaSegura");
+const { montarLoginUrl } = require("../utils/textoMensagemSegura");
 const db = require("../../db");
 const { resolverUsername, baseDoClienteValida } = require("../utils/usernameRadius");
 const { gerarSenhaRadius } = require("../utils/radiusPassword");
@@ -16,7 +17,8 @@ const { gerarContatos, FORMATOS: FORMATOS_CONTATOS } = require("../utils/exporta
 // Captura de lead sem liberar internet
 exports.capturaPassiva = async (req, res) => {
   try {
-    const { nome, email, telefone, cpf, mac, ip, mikrotik_id } = req.body;
+    const { nome, email, telefone, cpf, mac, ip: ipBody, mikrotik_id } = req.body;
+    const ip = normalizarIp(ipBody) || null; // invalido vira NULL (nao 400)
 
     if (!telefone && !email) {
       return res.status(400).json({ message: "Telefone ou email são obrigatórios" });
@@ -123,7 +125,8 @@ exports.capturaPassiva = async (req, res) => {
 exports.leadLogin = async (req, res) => {
   try {
     const { nome, email, telefone, cpf, mac, ip: ipBody, mikrotik_id, data_nascimento } = req.body;
-    const ip = ipBody || null; // IP do cliente e' opcional (ex.: AP Intelbras nao o envia)
+    // IP do cliente e' opcional (ex.: AP Intelbras nao o envia); invalido vira NULL e nunca vira host de login
+    const ip = normalizarIp(ipBody) || null;
     let titularVerificado = false; // so vira o username do lead depois de provado (ver reconexao por CPF abaixo)
 
     if (!mac) {
@@ -212,7 +215,7 @@ exports.leadLogin = async (req, res) => {
 
         const saldo = usernameDoLead ? await verificarSaldoRadius(username) : { temSaldo: false };
         if (saldo.temSaldo) {
-          const gatewaySaldo = plano.end_hotspot || ip || null;
+          const gatewaySaldo = plano.end_hotspot || null;
           return res.json({
             success: true,
             gateway: gatewaySaldo,
@@ -302,8 +305,8 @@ exports.leadLogin = async (req, res) => {
       [empresaId, username, plano.id, plano.mikrotik_id]
     );
 
-    const gateway = plano.end_hotspot || ip || null;
-    const loginUrl = gateway ? `http://${gateway}/login?username=${username}&password=${senha}` : "";
+    const gateway = plano.end_hotspot || null; // nunca o `ip` do corpo (host de login so do equipamento)
+    const loginUrl = montarLoginUrl(gateway, username, senha);
 
     // Resolver portal_id Lead da empresa para notificacao WhatsApp
     let portalId = null;
@@ -527,6 +530,22 @@ exports.criarLead = async (req, res) => {
   }
 };
 
+// Desfazer o "nao quer promocoes" (whatsapp_optout 1 -> 0) so para quem tem a permissao de Configuracoes
+// (Administrador; super_admin passa). Marcar (0 -> 1) segue liberado a quem edita clientes: o Usuario Padrao
+// nao pode reativar o envio a quem pediu para sair.
+const MSG_OPTOUT_SEM_PERMISSAO = "Apenas o Administrador pode voltar a enviar promoções para quem pediu para sair.";
+async function podeDesfazerOptout(req) {
+  if (req.user && req.user.role === "super_admin") return true;
+  try {
+    const { getPermissoesConsolidadas } = require("./grupoPermissaoController");
+    const perms = await getPermissoesConsolidadas(req.user && req.user.id);
+    return !!(perms && perms.configuracoes && perms.configuracoes.editar);
+  } catch (err) {
+    console.error("Erro ao conferir permissao de opt-out:", err.message);
+    return false; // na duvida, nao reativa
+  }
+}
+
 exports.atualizarLead = async (req, res) => {
   try {
     const { id } = req.params;
@@ -536,6 +555,12 @@ exports.atualizarLead = async (req, res) => {
     const chaves = Object.keys(dados);
     if (chaves.length === 0) {
       return res.status(400).json({ message: "Nenhum campo para atualizar" });
+    }
+
+    // Reativar quem pediu para sair: so com permissao de Configuracoes (e so se ele esta mesmo como "sair").
+    if (dados.whatsapp_optout === 0 && !(await podeDesfazerOptout(req))) {
+      const [[atualOpt]] = await db.execute("SELECT whatsapp_optout FROM leads WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
+      if (atualOpt && Number(atualOpt.whatsapp_optout) === 1) return res.status(403).json({ message: MSG_OPTOUT_SEM_PERMISSAO });
     }
 
     // Edicao do cadastro (nao so troca de status/observacoes): o resultado final precisa ter os obrigatorios
@@ -610,6 +635,14 @@ exports.atualizarLeadsEmMassa = async (req, res) => {
     if (erro) return res.status(400).json({ message: erro });
     const chaves = Object.keys(dados);
     if (chaves.length === 0) return res.status(400).json({ message: "Nenhuma alteração informada" });
+
+    if (dados.whatsapp_optout === 0 && !(await podeDesfazerOptout(req))) {
+      const [[cont]] = await db.execute(
+        `SELECT COUNT(*) AS n FROM leads WHERE empresa_id = ? AND whatsapp_optout = 1 AND id IN (${ids.map(() => "?").join(",")})`,
+        [req.empresa_id, ...ids]
+      );
+      if (Number(cont && cont.n) > 0) return res.status(403).json({ message: MSG_OPTOUT_SEM_PERMISSAO });
+    }
 
     const [result] = await db.execute(
       `UPDATE leads SET ${chaves.map((k) => `${k} = ?`).join(", ")} WHERE empresa_id = ? AND id IN (${ids.map(() => "?").join(",")})`,
@@ -730,7 +763,8 @@ exports.exportarContatos = async (req, res) => {
 // Cadastro de cliente para portal Planos (pré-pagamento)
 exports.cadastroCliente = async (req, res) => {
   try {
-    const { nome, email, telefone, cpf, mac, ip, mikrotik_id, data_nascimento } = req.body;
+    const { nome, email, telefone, cpf, mac, ip: ipBody, mikrotik_id, data_nascimento } = req.body;
+    const ip = normalizarIp(ipBody) || null;
 
     if (!nome || !email || !telefone || !cpf) {
       return res.status(400).json({ message: "Nome, email, telefone e CPF são obrigatórios" });

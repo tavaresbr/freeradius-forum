@@ -7,10 +7,11 @@ const { instanciaConectada } = require("../controllers/whatsappController");
 const svc = require("../services/whatsappAtendimento");
 const naoPerturbe = require("../utils/naoPerturbe");
 const crypto = require("crypto");
+const { criarTrava } = require("../utils/travaJob");
 
 const LOTE = 30;
 const EXPIRA_HORAS = 24; // mensagem que nao conseguiu sair (WhatsApp desconectado) por tanto tempo vira erro
-let emExecucao = false;
+const trava = criarTrava("agendadas", 15 * 60 * 1000);
 const ADIADO = Symbol("adiado");
 const MAX_LOTES = 10; // lotes por rodada ao pular agendadas adiadas (empresa/numero desconectado)
 
@@ -80,8 +81,8 @@ async function processarUma(ag, cacheEmpresa) {
 }
 
 async function processaAgendadas() {
-  if (emExecucao) return;
-  emExecucao = true;
+  if (!trava.tentar()) return;
+  const geracao = trava.ultima;
   try {
     const cache = new Map();
     const adiados = []; // ids ja vistos como adiados NESTA rodada: o proximo lote os pula
@@ -101,7 +102,7 @@ async function processaAgendadas() {
   } catch (err) {
     if (err.code !== "ER_NO_SUCH_TABLE") throw err; // migration 052 ainda nao rodou: nada a fazer
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

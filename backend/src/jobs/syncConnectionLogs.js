@@ -19,13 +19,14 @@ const db = require('../../db');
 const { parseCalledStationId, aprenderAccessPoint } = require('../utils/apInfo');
 const { baseDe } = require('../utils/usernameRadius');
 const { validarCPF } = require('../utils/cpf');
+const { criarTrava } = require('../utils/travaJob');
 
 const EPOCH = '1970-01-01 00:00:00';
 const LIMITE_LOTE = 5000;
 const SORT_KEY_SQL = 'COALESCE(ra.acctupdatetime, ra.acctstoptime, ra.acctstarttime)';
 
 // Trava: uma rodada por vez (cron de 5 min + execucao manual lenta nao se atropelam).
-let emExecucao = false;
+const trava = criarTrava("sync-connection-logs", 30 * 60 * 1000);
 
 // Cadastros (leads) sem AP/SSID: Omada/UniFi gravam no cadastro pelo contexto do portal, mas o MikroTik nao tem
 // contexto; o dado so aparece no radacct depois da 1a conexao (-> connection_logs). Completa SO o que esta
@@ -69,12 +70,12 @@ function cpfDoUsername(username, leadCpf) {
 }
 
 async function syncConnectionLogs() {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     return await executarSync();
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 
