@@ -113,4 +113,51 @@ function caminhoAbsoluto(rel) {
   return abs.startsWith(RAIZ_MIDIA + path.sep) ? abs : null;
 }
 
-module.exports = { MAX_BYTES, RAIZ_MIDIA, TIPOS, INLINE, mimeAceito, nomeSeguro, assinaturaMidia, validarArquivo, salvarArquivo, caminhoAbsoluto };
+// --- Limite de download automatico (webhook) ---
+// Semaforo global (poucos downloads ao mesmo tempo, fila limitada) e cota diaria por empresa. O que ficar de fora NAO
+// perde a mensagem: `midia_path` fica NULL e a rota autenticada de leitura baixa sob demanda (sem esses limites).
+const MAX_DOWNLOADS_SIMULTANEOS = 3;
+const MAX_FILA_DOWNLOAD = 200;
+const cotaBytesDia = () => {
+  const mb = Number(process.env.MIDIA_COTA_MB_DIA);
+  return (Number.isFinite(mb) && mb > 0 ? mb : 500) * 1024 * 1024;
+};
+const usoDia = new Map(); // `${empresaId}|AAAA-MM-DD` -> bytes
+let ativos = 0;
+const fila = [];
+const hoje = () => new Date().toISOString().slice(0, 10);
+function podarUsoDia() {
+  const h = hoje();
+  for (const k of usoDia.keys()) if (!k.endsWith(`|${h}`)) usoDia.delete(k);
+}
+/** Soma os bytes baixados hoje pela empresa (qualquer caminho de download). */
+function registrarBytesBaixados(empresaId, bytes) {
+  podarUsoDia();
+  const k = `${empresaId}|${hoje()}`;
+  usoDia.set(k, (usoDia.get(k) || 0) + (Number(bytes) || 0));
+}
+const bytesHoje = (empresaId) => { podarUsoDia(); return usoDia.get(`${empresaId}|${hoje()}`) || 0; };
+const dentroDaCota = (empresaId) => bytesHoje(empresaId) < cotaBytesDia();
+function proximoDaFila() {
+  while (ativos < MAX_DOWNLOADS_SIMULTANEOS && fila.length) {
+    const item = fila.shift();
+    ativos++;
+    Promise.resolve().then(item.fn).then(item.ok, item.erro).finally(() => { ativos--; proximoDaFila(); });
+  }
+}
+/**
+ * Roda `fn` (download) respeitando cota e semaforo.
+ * @returns {{estado: 'rodando'|'enfileirada'|'cota'|'cheia', promessa?: Promise}}
+ * `cota`/`cheia` = nao baixa agora (a midia fica para o download sob demanda).
+ */
+function baixarComLimite(empresaId, fn) {
+  if (!dentroDaCota(empresaId)) return { estado: "cota" };
+  const imediato = ativos < MAX_DOWNLOADS_SIMULTANEOS && !fila.length;
+  if (!imediato && fila.length >= MAX_FILA_DOWNLOAD) return { estado: "cheia" };
+  const promessa = new Promise((ok, erro) => { fila.push({ fn, ok, erro }); });
+  proximoDaFila();
+  return { estado: imediato ? "rodando" : "enfileirada", promessa };
+}
+const _estadoLimite = () => ({ ativos, fila: fila.length, usoDia });
+
+module.exports = { baixarComLimite, registrarBytesBaixados, bytesHoje, dentroDaCota, _estadoLimite, MAX_DOWNLOADS_SIMULTANEOS, MAX_FILA_DOWNLOAD, MAX_BYTES, RAIZ_MIDIA, TIPOS, INLINE, mimeAceito, nomeSeguro, assinaturaMidia, validarArquivo, salvarArquivo, caminhoAbsoluto };

@@ -15,9 +15,10 @@ const db = require('../../db');
 const { removerUsuarioPorMac } = require('../controllers/mikrotikAPIController');
 const { verificarSaldoRadius } = require('../utils/leadUtils');
 const { nomesPossiveis } = require('../utils/usernameRadius');
+const { criarTrava } = require('../utils/travaJob');
 
 const LIMITE_POR_RODADA = 200;
-let emExecucao = false;
+const trava = criarTrava("verifica-expiracoes", 30 * 60 * 1000);
 
 const soDigitos = (v) => String(v || '').replace(/\D/g, '');
 
@@ -80,8 +81,8 @@ async function limparTemporarios() {
 }
 
 async function verificarExpiracoes() {
-  if (emExecucao) return { ignorado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { ignorado: true };
+  const geracao = trava.ultima;
   const r = { expirados: 0, removidos: 0, poupados: 0, temporarios: 0 };
   try {
     const [expirados] = await db.query(
@@ -120,7 +121,7 @@ async function verificarExpiracoes() {
     console.error('[verificaExpiracoes] Erro:', err);
     return { ...r, erro: err.message };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

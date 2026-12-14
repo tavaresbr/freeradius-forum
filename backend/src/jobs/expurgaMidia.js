@@ -5,10 +5,11 @@ const fs = require("fs");
 const db = require("../../db");
 const { temColuna } = require("../utils/schemaCache");
 const midiaUtil = require("../utils/whatsappMidia");
+const { criarTrava } = require("../utils/travaJob");
 
 const LOTE = 500;
 const MAX_LOTES = 40;
-let emExecucao = false;
+const trava = criarTrava("expurga-midia", 30 * 60 * 1000);
 
 const diasDeRetencao = () => {
   const bruto = process.env.MIDIA_RETENCAO_DIAS;
@@ -17,10 +18,10 @@ const diasDeRetencao = () => {
 };
 
 async function expurgaMidia() {
-  if (emExecucao) return { pulado: true };
   const dias = diasDeRetencao();
   if (dias === 0) return { desligado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   let apagadas = 0;
   let ultimoId = 0; // pagina por id: arquivo que nao pode ser apagado (erro != ENOENT) nao e' relido pelos lotes seguintes
   try {
@@ -46,7 +47,7 @@ async function expurgaMidia() {
     }
     return { apagadas };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

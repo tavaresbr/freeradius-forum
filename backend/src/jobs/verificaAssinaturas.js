@@ -10,12 +10,14 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '..', '.env') });
 const db = require('../../db');
 const { invalidar, tabelaInexistente } = require('../utils/assinatura');
+const { envioCertamenteFalhou, criarContadorTentativas } = require('../utils/erroEnvioWhatsapp');
+const { criarTrava } = require('../utils/travaJob');
 
 const MAX_TENTATIVAS = 3;
 // Tentativas de aviso por assinatura+tipo (memoria do processo): erro transitorio (Evolution fora) tenta de
 // novo na rodada seguinte; numero que sempre falha para na 3a e e' marcado como tratado.
-const tentativas = new Map();
-let emExecucao = false;
+const tentativas = criarContadorTentativas();
+const trava = criarTrava('assinaturas', 15 * 60 * 1000);
 
 const FIM = "IF(a.status = 'trial', a.trial_ate, a.vence_em)";
 
@@ -45,19 +47,23 @@ async function avisar(tipo, empresaPlataforma) {
     try {
       await enviarMensagemEstrita(r.telefone, mensagem(tipo, r.nome, r.fim), empresaPlataforma);
     } catch (err) {
-      const n = (tentativas.get(chave) || 0) + 1;
-      tentativas.set(chave, n);
-      console.error(`[verificaAssinaturas] aviso ${tipo} falhou (assinatura ${r.id}, tentativa ${n}/${MAX_TENTATIVAS}):`, err.message);
-      if (n < MAX_TENTATIVAS) continue; // nao grava: a proxima rodada tenta de novo
+      if (envioCertamenteFalhou(err)) {
+        const n = tentativas.incrementar(chave);
+        console.error(`[verificaAssinaturas] aviso ${tipo} falhou (assinatura ${r.id}, tentativa ${n}/${MAX_TENTATIVAS}):`, err.message);
+        if (n < MAX_TENTATIVAS) continue; // nao grava: a proxima rodada tenta de novo
+      } else {
+        // Timeout/5xx: a mensagem pode ter saido; marca como tratado (abaixo) em vez de reenviar e duplicar.
+        console.warn(`[verificaAssinaturas] aviso ${tipo} incerto (assinatura ${r.id}), nao sera reenviado:`, err.message);
+      }
     }
-    tentativas.delete(chave);
+    tentativas.limpar(chave);
     await db.query('UPDATE assinaturas SET ultimo_aviso = ? WHERE id = ?', [tipo, r.id]);
   }
 }
 
 async function verificaAssinaturas() {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     const [r] = await db.query(
       `UPDATE assinaturas a SET a.status = 'vencida'
@@ -73,7 +79,7 @@ async function verificaAssinaturas() {
   } catch (err) {
     if (!tabelaInexistente(err)) console.error('[verificaAssinaturas] erro:', err.message);
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

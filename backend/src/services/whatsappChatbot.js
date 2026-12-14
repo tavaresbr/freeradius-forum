@@ -13,6 +13,7 @@ const { linkPlanosDoCliente } = require("../utils/linkPlanos");
 const horario = require("../utils/horarioAtendimento");
 const bot = require("../utils/chatbot");
 const auto = require("./whatsappAutomacao");
+const { leadAutorizadoDaConversa } = require("../utils/leadAutorizadoConversa");
 
 const JANELA_HUMANO_H = 12;   // equipe respondeu / conversa entregue a humano
 const REOFERTA_H = 12;        // menu volta a ser oferecido sozinho 1x a cada 12 h
@@ -43,14 +44,10 @@ async function enviarMenu(empresaId, conv, cfg, limiteSegundos) {
   return true;
 }
 
-async function leadDaConversa(empresaId, conv) {
-  if (!conv.lead_id) return null;
-  const [[l]] = await db.query("SELECT id, cpf FROM leads WHERE id = ? AND empresa_id = ?", [conv.lead_id, empresaId]);
-  return l || null;
-}
-
+// Mesma regra do atendente por IA: o lead da conversa (achado pelo telefone) so entrega saldo/cadastro com CPF
+// CONFIRMADO; sem isso responde "nao localizei" (saldo) e manda o link generico dos planos, sem cliente_id.
 async function respostaSaldo(empresaId, conv) {
-  const lead = await leadDaConversa(empresaId, conv);
+  const lead = await leadAutorizadoDaConversa(empresaId, conv);
   const cpf = String(lead?.cpf || "").replace(/\D/g, "");
   if (!cpf) return "Não encontrei um cadastro ligado a este número. Digite 3 para falar com um atendente.";
   const sd = await verificarSaldoRadius(await resolverUsername(empresaId, cpf));
@@ -61,7 +58,7 @@ async function respostaSaldo(empresaId, conv) {
 }
 
 async function respostaPlanos(empresaId, conv) {
-  const lead = await leadDaConversa(empresaId, conv);
+  const lead = await leadAutorizadoDaConversa(empresaId, conv);
   const cpf = String(lead?.cpf || "").replace(/\D/g, "");
   let nasId = null;
   if (cpf) {

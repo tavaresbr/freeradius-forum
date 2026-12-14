@@ -19,9 +19,10 @@
  */
 require("dotenv").config({ path: require("path").join(__dirname, "..", "..", ".env") });
 const db = require("../../db");
+const { criarTrava } = require("../utils/travaJob");
 
 // Trava: uma rodada por vez (controller lento nao empilha execucoes do cron de 5 min).
-let emExecucao = false;
+const trava = criarTrava("sync-unifi", 30 * 60 * 1000);
 const TIMEOUT_CONTROLLER_MS = 20000;
 
 /** Falha se a operacao do controller passar do prazo (login pendurado travava o job). */
@@ -150,12 +151,12 @@ async function syncGatewayUnifi(gateway) {
  * @param {Object} [opts] - { gateway, cursor }
  */
 async function syncUnifiSessions(opts = {}) {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     return await rodarSync(opts);
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

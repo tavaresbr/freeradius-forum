@@ -9,12 +9,13 @@ const { gravarLog } = require("../services/whatsappNotify");
 const { montarMensagem } = require("../utils/promocaoWhatsapp");
 const { montarMensagemAviso } = require("../utils/avisoOperacional");
 const naoPerturbe = require("../utils/naoPerturbe");
+const { criarTrava } = require("../utils/travaJob");
 
 const LOTE = 4;
 const INTERVALO_MIN_MS = 8000;
 const INTERVALO_MAX_MS = 20000;
 
-let emExecucao = false; // evita duas rodadas ao mesmo tempo (uma rodada pode passar de 1 min)
+const trava = criarTrava("promocoes", 15 * 60 * 1000);
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervaloAleatorio = () => INTERVALO_MIN_MS + Math.floor(Math.random() * (INTERVALO_MAX_MS - INTERVALO_MIN_MS));
@@ -116,8 +117,8 @@ async function processarEnvio(envio, { dormirFn }) {
 
 // opts.dormir permite aos testes nao esperar de verdade
 async function enviaPromocoes(opts = {}) {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   const dormirFn = opts.dormir || dormir;
   try {
     const [envios] = await db.execute(
@@ -135,7 +136,7 @@ async function enviaPromocoes(opts = {}) {
     }
     return { envios: envios.length };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

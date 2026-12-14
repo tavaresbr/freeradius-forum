@@ -13,6 +13,8 @@ const { gravarLog, normalizarTelefone, renderTemplate } = require("../services/w
 const { mesclarComPadrao } = require("../utils/avisoExpiracao");
 const { montarLinkPlanos } = require("../utils/linkPlanos");
 const { portalHostDaEmpresa } = require("../utils/dominioPortal");
+const { envioCertamenteFalhou, criarContadorTentativas } = require("../utils/erroEnvioWhatsapp");
+const { criarTrava } = require("../utils/travaJob");
 
 const MAX_POR_RODADA = 5; // por empresa (ritmo humano; o resto fica para a proxima rodada)
 const INTERVALO_MS = [3000, 8000];
@@ -20,8 +22,8 @@ const INTERVALO_MS = [3000, 8000];
 const MAX_TENTATIVAS = 3;
 // Falhas de envio por username+ciclo (memoria do processo): erro transitorio devolve a reserva e tenta de novo na
 // rodada seguinte; na 3a falha o aviso fica como tratado (numero invalido nao e' insistido para sempre).
-const tentativas = new Map();
-let emExecucao = false;
+const tentativas = criarContadorTentativas();
+const trava = criarTrava("aviso-expiracao", 15 * 60 * 1000);
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
 const primeiroNome = (n) => String(n || "").trim().split(/\s+/)[0] || "cliente";
@@ -97,18 +99,25 @@ async function processarEmpresa({ empresaId, aviso }, dormirFn) {
     try {
       await enviarMensagemEstrita(telefone, mensagem, empresaId, numero);
       await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "aviso_expiracao", status: "ok" });
+      tentativas.limpar(`${empresaId}:${s.username}:${s.liberado_em ? new Date(s.liberado_em).getTime() : 0}`);
     } catch (err) {
       const msg = String(erroEvolution(err)).slice(0, 500);
-      await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "aviso_expiracao", status: "erro", erro_msg: msg });
       const chave = `${empresaId}:${s.username}:${s.liberado_em ? new Date(s.liberado_em).getTime() : 0}`;
-      const n = (tentativas.get(chave) || 0) + 1;
-      if (n < MAX_TENTATIVAS) {
-        tentativas.set(chave, n);
-        await db.query(
-          "DELETE FROM whatsapp_avisos_expiracao WHERE empresa_id = ? AND username = ? AND liberado_em = COALESCE(?, '1970-01-01 00:00:00')",
-          [empresaId, s.username, s.liberado_em]
-        ).catch(() => {});
-      } else tentativas.delete(chave);
+      if (envioCertamenteFalhou(err)) {
+        await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "aviso_expiracao", status: "erro", erro_msg: msg });
+        const n = tentativas.incrementar(chave);
+        if (n < MAX_TENTATIVAS) {
+          await db.query(
+            "DELETE FROM whatsapp_avisos_expiracao WHERE empresa_id = ? AND username = ? AND liberado_em = COALESCE(?, '1970-01-01 00:00:00')",
+            [empresaId, s.username, s.liberado_em]
+          ).catch(() => {});
+        } else tentativas.limpar(chave);
+      } else {
+        // Timeout/5xx: a mensagem pode ter saido. Mantem a reserva (nao reenvia) e deixa o incerto registrado.
+        tentativas.limpar(chave);
+        await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "aviso_expiracao", status: "erro", erro_msg: `envio incerto, nao reenviado: ${msg}` });
+        console.warn(`[aviso-expiracao] envio incerto (empresa ${empresaId}), reserva mantida: ${msg}`);
+      }
     }
     enviados++;
     if (enviados < MAX_POR_RODADA) await dormirFn(intervalo());
@@ -118,8 +127,8 @@ async function processarEmpresa({ empresaId, aviso }, dormirFn) {
 
 // opts.dormir permite aos testes nao esperar de verdade
 async function avisaExpiracao(opts = {}) {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     let total = 0;
     for (const e of await empresasComAviso()) {
@@ -128,7 +137,7 @@ async function avisaExpiracao(opts = {}) {
     }
     return { enviados: total };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

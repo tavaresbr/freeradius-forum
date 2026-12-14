@@ -15,10 +15,11 @@ const { gravarLog } = require("../services/whatsappNotify");
 const auto = require("../services/whatsappAutomacao");
 const horario = require("../utils/horarioAtendimento");
 const ae = require("../utils/alertaEspera");
+const { criarTrava } = require("../utils/travaJob");
 
 const JANELA_H = 24;
 const INTERVALO_MS = [3000, 8000];
-let emExecucao = false;
+const trava = criarTrava("alerta-espera", 15 * 60 * 1000);
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
@@ -127,8 +128,8 @@ async function processarEmpresa({ empresaId, alerta, automacao }, { dormirFn, ag
 
 // opts.dormir / opts.agora permitem aos testes nao esperar
 async function alertaEspera(opts = {}) {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     let total = 0;
     for (const e of await empresasComAviso()) {
@@ -137,7 +138,7 @@ async function alertaEspera(opts = {}) {
     }
     return { avisadas: total };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

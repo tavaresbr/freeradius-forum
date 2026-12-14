@@ -12,6 +12,8 @@ const { instanciaConectada, enviarMensagemEstrita } = require("../controllers/wh
 const { gravarLog, normalizarTelefone, renderTemplate } = require("../services/whatsappNotify");
 const { mesclarComPadrao, comCupom } = require("../utils/renovacao");
 const { linkPlanosDoCliente } = require("../utils/linkPlanos");
+const { envioCertamenteFalhou, criarContadorTentativas } = require("../utils/erroEnvioWhatsapp");
+const { criarTrava } = require("../utils/travaJob");
 
 const MAX_POR_RODADA = 5;
 const JANELA_DIAS = 2;
@@ -20,8 +22,8 @@ const INTERVALO_MS = [3000, 8000];
 const MAX_TENTATIVAS = 3;
 // Falhas de envio por pagamento+etapa (memoria do processo): erro transitorio apaga a reserva e tenta de novo na
 // rodada seguinte; na 3a falha a linha fica com status 'erro' (numero invalido nao e' insistido para sempre).
-const tentativas = new Map();
-let emExecucao = false;
+const tentativas = criarContadorTentativas();
+const trava = criarTrava("renovacao", 15 * 60 * 1000);
 const dormirPadrao = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
 const primeiroNome = (n) => String(n || "").trim().split(/\s+/)[0] || "cliente";
@@ -80,7 +82,8 @@ async function processarEmpresa({ empresaId, ren }, dormirFn) {
           "SELECT id, nome, telefone, whatsapp_optout FROM leads WHERE empresa_id = ? AND REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ? ORDER BY id LIMIT 1", [empresaId, cpf]);
       }
       if (lead && Number(lead.whatsapp_optout) === 1) { await reservar(empresaId, c.id, etapa, null, "ignorada"); continue; }
-      const telefone = normalizarTelefone(c.telefone || lead?.telefone);
+      // Telefone do cadastro (lead da empresa) primeiro; o do pagamento so quando o lead nao tem telefone valido.
+      const telefone = normalizarTelefone(lead?.telefone) || normalizarTelefone(c.telefone);
       if (!telefone) { await reservar(empresaId, c.id, etapa, null, "ignorada"); continue; }
       if (await naoPerturbe.estaBloqueado(empresaId, telefone)) { await reservar(empresaId, c.id, etapa, null, "ignorada"); continue; }
       if (telefonesRodada.has(telefone)) continue; // tenta de novo na proxima rodada
@@ -93,18 +96,26 @@ async function processarEmpresa({ empresaId, ren }, dormirFn) {
       try {
         await enviarMensagemEstrita(telefone, mensagem, empresaId, numero);
         await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "renovacao", referencia_id: c.id, status: "ok" });
+        tentativas.limpar(`${empresaId}:${c.id}:${etapa}`);
       } catch (err) {
         const msg = String(erroEvolution(err)).slice(0, 500);
         const chave = `${empresaId}:${c.id}:${etapa}`;
-        const n = (tentativas.get(chave) || 0) + 1;
-        if (n < MAX_TENTATIVAS) {
-          tentativas.set(chave, n);
-          await db.query("DELETE FROM whatsapp_cobrancas WHERE empresa_id = ? AND pagamento_id = ? AND etapa = ?", [empresaId, c.id, etapa]).catch(() => {});
+        if (envioCertamenteFalhou(err)) {
+          const n = tentativas.incrementar(chave);
+          if (n < MAX_TENTATIVAS) {
+            await db.query("DELETE FROM whatsapp_cobrancas WHERE empresa_id = ? AND pagamento_id = ? AND etapa = ?", [empresaId, c.id, etapa]).catch(() => {});
+          } else {
+            tentativas.limpar(chave);
+            await db.query("UPDATE whatsapp_cobrancas SET status = 'erro' WHERE empresa_id = ? AND pagamento_id = ? AND etapa = ?", [empresaId, c.id, etapa]).catch(() => {});
+          }
+          await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "renovacao", referencia_id: c.id, status: "erro", erro_msg: msg });
         } else {
-          tentativas.delete(chave);
+          // Timeout/5xx: a mensagem pode ter saido. Mantem a reserva (nao reenvia), marca 'erro' (incerto) e registra.
+          tentativas.limpar(chave);
           await db.query("UPDATE whatsapp_cobrancas SET status = 'erro' WHERE empresa_id = ? AND pagamento_id = ? AND etapa = ?", [empresaId, c.id, etapa]).catch(() => {});
+          await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "renovacao", referencia_id: c.id, status: "erro", erro_msg: `envio incerto, nao reenviado: ${msg}` });
+          console.warn(`[renovacao] envio incerto (pagamento ${c.id}, etapa ${etapa}), reserva mantida: ${msg}`);
         }
-        await gravarLog({ empresa_id: empresaId, telefone, mensagem, contexto_tipo: "renovacao", referencia_id: c.id, status: "erro", erro_msg: msg });
       }
       enviados++;
       if (enviados < MAX_POR_RODADA) await dormirFn(intervalo());
@@ -114,8 +125,8 @@ async function processarEmpresa({ empresaId, ren }, dormirFn) {
 }
 
 async function renovacaoWhatsapp(opts = {}) {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     let total = 0;
     for (const e of await empresasComRenovacao()) {
@@ -124,7 +135,7 @@ async function renovacaoWhatsapp(opts = {}) {
     }
     return { enviados: total };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

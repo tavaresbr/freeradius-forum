@@ -12,10 +12,11 @@ const { getDriver } = require("../gateways");
 const al = require("../utils/alertaEquipamentos");
 const at = require("../utils/alertaTecnico");
 const alertasTecnicos = require("../services/alertasTecnicos");
+const { criarTrava } = require("../utils/travaJob");
 
 const TIMEOUT_MS = 10000;
 const INTERVALO_MS = [3000, 8000];
-let emExecucao = false;
+const trava = criarTrava("alerta-equipamentos", 15 * 60 * 1000);
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
@@ -116,8 +117,8 @@ async function processarEmpresa({ empresaId, alerta, tec, equipe, monitora }, { 
 
 // opts.dormir / opts.testar / opts.agora permitem aos testes nao esperar nem tocar equipamentos de verdade
 async function alertaEquipamentos(opts = {}) {
-  if (emExecucao) return { pulado: true };
-  emExecucao = true;
+  if (!trava.tentar()) return { pulado: true };
+  const geracao = trava.ultima;
   try {
     let total = 0;
     for (const e of await empresasComAlerta()) {
@@ -126,7 +127,7 @@ async function alertaEquipamentos(opts = {}) {
     }
     return { avisos: total };
   } finally {
-    emExecucao = false;
+    trava.soltar(geracao);
   }
 }
 

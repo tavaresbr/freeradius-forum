@@ -59,10 +59,16 @@ const variaveis = (emp, { sanitizar = false } = {}) => {
 // Nome da empresa/contato e' texto digitado por quem se cadastra: nas mensagens AUTOMATICAS (saem do numero da
 // plataforma) vira texto simples (sem URL, sem quebra de linha, ate 60 caracteres), para o numero nao virar canal de
 // spam/phishing com o texto de um atacante.
+// Dominio sem esquema ("bit.ly/x", "loja.com.br"): so remove token com rotulo.TLD de uma lista de TLDs reais. "Sr. Joao",
+// "Provedor Ltda." e "S.A." seguem legiveis (nao ha TLD de verdade logo depois do ponto).
+const TLDS = "com|net|org|edu|gov|mil|int|info|biz|name|pro|app|dev|io|co|me|ly|gl|gd|tk|ml|ga|cf|gq|xyz|top|site|online|store|shop|link|click|live|club|cc|tv|ws|to|vc|sh|ai|fm|us|uk|br|ar|pt|es|fr|de|it|nl|ru|cn|jp|in|mx|cl|pe|uy|py|bo|ve|ec|za|au|ca|eu|asia|tech|cloud|page|wiki|bz|im|gg|be|ch|se|no|pl|tr|ir|id|vn|ng|ke|gle|day|cam|vip|ink|ooo|help|cyou|icu|rest|buzz|work|fun";
+const DOMINIO_SEM_ESQUEMA = new RegExp(`(?<![\\w@.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+(?:${TLDS})(?![a-z0-9-])(?::\\d+)?(?:[/?#]\\S*)?`, "gi");
+
 function limparTextoVar(valor, max = 60) {
   return String(valor || "")
     .replace(/(?:https?:\/\/|www\.)\S*/gi, " ")
     .replace(/https?/gi, " ")
+    .replace(DOMINIO_SEM_ESQUEMA, " ")
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -75,6 +81,10 @@ function limparTextoVar(valor, max = 60) {
 // whatsapp_logs; se a tabela faltar, a memoria do processo cobre. O envio manual do dono nao passa por aqui.
 const JANELA_TELEFONE_MS = 24 * 3600 * 1000;
 const enviadosPorTelefone = new Map();
+// Poda o que ja passou da janela de 24 h (o Map nao cresce para sempre).
+function podarEnviados(agora = Date.now()) {
+  for (const [k, t] of enviadosPorTelefone) if (agora - t >= JANELA_TELEFONE_MS) enviadosPorTelefone.delete(k);
+}
 async function telefoneJaRecebeu(tel) {
   const fim = String(tel).slice(-10);
   const t = enviadosPorTelefone.get(fim);
@@ -164,6 +174,7 @@ async function enviarBoasVindas(empresaId, opts = {}) {
     }
     try {
       await enviar(emp, tel, renderTemplate(cfg.mensagem, variaveis(emp, { sanitizar: !opts.forcar })), "boas_vindas_empresa", { adminId: opts.forcar ? opts.adminId : null, automatica: !opts.forcar });
+      podarEnviados();
       enviadosPorTelefone.set(String(tel).slice(-10), Date.now());
     } catch (err) {
       if (reservou) await db.query("UPDATE empresas SET boas_vindas_em = NULL WHERE id = ?", [empresaId]).catch(() => {});
@@ -227,4 +238,4 @@ async function enviarManual(empresaId, texto, adminId) {
   return { ok: true, conversa_id: conversa.id };
 }
 
-module.exports = { obterConfig, salvarConfig, enviarBoasVindas, enviarLembreteAtivacao, enviarManual, abrirConversaDaEmpresa, carregarEmpresa, variaveis, limparTextoVar, plataformaId };
+module.exports = { obterConfig, salvarConfig, enviarBoasVindas, enviarLembreteAtivacao, enviarManual, abrirConversaDaEmpresa, carregarEmpresa, variaveis, limparTextoVar, plataformaId, podarEnviados, _enviadosPorTelefone: enviadosPorTelefone };
