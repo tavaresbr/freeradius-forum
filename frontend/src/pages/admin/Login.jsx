@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
+import BolinhaSuporte from '../../components/public/BolinhaSuporte'
 import SiteHeader from '../../components/public/SiteHeader'
 import useBranding from '../../hooks/useBranding'
 
@@ -49,6 +50,7 @@ export default function Login() {
   return (
     <div className="tema-site min-h-screen pt-16 bg-nevoa flex">
       <SiteHeader empresa={empresaSlug} />
+      <BolinhaSuporte />
       <div className="hidden lg:flex flex-1 flex-col justify-center px-16 bg-tinta text-white relative overflow-hidden">
         <svg aria-hidden="true" className="absolute -right-40 -bottom-40" width="700" height="700" fill="none" stroke="#00A28F"><circle cx="350" cy="350" r="60" opacity=".7"/><circle cx="350" cy="350" r="150" opacity=".45"/><circle cx="350" cy="350" r="250" opacity=".25"/><circle cx="350" cy="350" r="340" opacity=".12"/></svg>
         <h1 className="relative text-5xl font-bold leading-[1.05] tracking-tight max-w-md">Gerencie seu Wi-Fi em um só lugar.</h1>

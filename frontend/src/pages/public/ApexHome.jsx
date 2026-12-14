@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import BolinhaSuporte from "../../components/public/BolinhaSuporte";
 import SiteHeader from "../../components/public/SiteHeader";
 import { periodosDoPlano, periodosDosPlanos, rotuloPeriodo, totalDoPeriodo, descontoDoPeriodo } from "../../utils/periodoPlano";
 import { ITENS_SITE, itensDoPlano } from "../../utils/itensSitePlano";
@@ -278,9 +279,7 @@ export default function ApexHome() {
         <p className="mt-3 text-apex-400">&copy; {new Date().getFullYear()} {nome}. Todos os direitos reservados.</p>
       </footer>
 
-      <a href={`https://wa.me/${WHATSAPP}`} aria-label="WhatsApp" className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 bg-green-500 hover:bg-green-600 text-white p-3.5 sm:p-4 rounded-full shadow-lg">
-        <MessageCircle />
-      </a>
+      <BolinhaSuporte />
     </div>
   );
 }
