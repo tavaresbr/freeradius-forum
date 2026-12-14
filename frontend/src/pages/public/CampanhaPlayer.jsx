@@ -2,6 +2,7 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import axios from "axios";
+import { linkBotaoSeguro } from "../../utils/urlSegura";
 
 export default function CampanhaPlayer() {
   const { portalId } = useParams();
@@ -355,17 +356,17 @@ export default function CampanhaPlayer() {
       </div>
 
       {/* Bottom overlay: titulo + link */}
-      {(item.titulo || item.link_destino) && (
+      {(item.titulo || linkBotaoSeguro(item.link_destino)) && (
         <div className="absolute bottom-0 left-0 right-0 z-10 bg-gradient-to-t from-black/70 to-transparent px-4 pb-6 pt-12">
           {item.titulo && (
             <p className="text-white text-base font-semibold mb-2 drop-shadow">
               {item.titulo}
             </p>
           )}
-          {item.link_destino && (
+          {linkBotaoSeguro(item.link_destino) && (
             <a
-              href={item.link_destino}
-              {...(/^https?:/i.test(item.link_destino) ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+              href={linkBotaoSeguro(item.link_destino)}
+              {...(/^https?:/i.test(linkBotaoSeguro(item.link_destino)) ? { target: "_blank", rel: "noopener noreferrer" } : {})}
               onClick={(e) => { e.stopPropagation(); registrarClique(item.id); }}
               className="inline-block bg-white text-black text-sm font-semibold px-4 py-2 rounded-full shadow hover:bg-gray-100 active:bg-gray-200"
             >

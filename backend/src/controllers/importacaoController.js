@@ -14,7 +14,24 @@ function mapeamentoDoBody(raw) {
   return limpo;
 }
 
-const erroLeitura = (res, err) => res.status(400).json({ message: err.message || "Não foi possível ler o arquivo" });
+// So repassa ao cliente as mensagens que sao NOSSAS (limites e validacao do arquivo); erro inesperado
+// (parser, exceljs, IO) vira mensagem generica e o detalhe fica no log do servidor.
+const MENSAGENS_SEGURAS = [
+  /^Máximo de \d+ (colunas por arquivo|linhas por importação)$/,
+  /^Célula com mais de \d+ caracteres: arquivo inválido$/,
+  /^Arquivo XLSX inválido ou corrompido$/,
+  /^Planilha XLSX (grande demais|com arquivos internos demais)/,
+  /^Não encontrei coluna de telefone no arquivo/,
+];
+const mensagemSegura = (err) => {
+  const m = err && typeof err.message === "string" ? err.message : "";
+  return MENSAGENS_SEGURAS.some((re) => re.test(m)) ? m : null;
+};
+const erroLeitura = (res, err) => {
+  const m = mensagemSegura(err);
+  if (!m) console.error("Erro ao ler arquivo de importação:", err && err.message);
+  return res.status(400).json({ message: m || "Não foi possível ler o arquivo. Confira se é um CSV ou XLSX válido." });
+};
 
 // GET /api/clientes-import/campos
 exports.campos = (req, res) => res.json(CAMPOS.map(({ campo, rotulo }) => ({ campo, rotulo })));
@@ -87,7 +104,7 @@ const importarContatosArquivo = (origem, nomeOrigem) => async (req, res) => {
   try {
     lido = lerContatosGoogle(req.file.buffer, req.file.originalname);
   } catch (err) {
-    return res.status(400).json({ message: err.message || "Não foi possível ler o arquivo" });
+    return erroLeitura(res, err);
   }
   try {
     const resumo = await gravarContatos(req.empresa_id, lido.contatos, origem, { dryRun: simular, invalidos: lido.invalidos });

@@ -264,7 +264,10 @@ async function buscarTodos(cfg) {
     todos.push(...lista.map((c) => achatar(c)));
     if (lista.length < PAGINA) return todos;
   }
-  // chegou ao teto de paginas com a ultima ainda cheia: truncar em silencio perderia clientes
+  // Chegou ao teto de paginas com a ultima ainda cheia: confere se existe mais dado alem do teto
+  // (exatamente MAX_PAGINAS * PAGINA clientes e' valido). Truncar em silencio perderia clientes.
+  const { lista: alem } = await buscarPagina(cfg, MAX_PAGINAS * PAGINA);
+  if (alem.length === 0) return todos;
   throw new SgpError(`O SGP tem mais de ${MAX_PAGINAS * PAGINA} clientes; a importação automática atende até esse limite`);
 }
 

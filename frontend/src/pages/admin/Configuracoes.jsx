@@ -39,7 +39,7 @@ export default function Configuracoes() {
   const executarAcao = async (acao) => {
     setLoading(true);
     try {
-      const res = await fetch(acao.endpoint, {
+      const res = await fetch(`${acao.endpoint}?confirmar=${PALAVRA_CONFIRMACAO}`, {
         method: "DELETE",
         headers: {
           Authorization: `Bearer ${token}`,

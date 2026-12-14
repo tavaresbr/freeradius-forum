@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import { useAuth } from "../../../contexts/AuthContext";
 
 const inputCls = "px-3 py-2 bg-[#0f111a] border border-gray-800 rounded-lg text-gray-200 focus:outline-none focus:border-blue-800 text-sm";
 const btnPrimario = "bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-500 disabled:opacity-50 cursor-pointer";
@@ -7,6 +8,8 @@ const fmtData = (v) => { const d = v ? new Date(v) : null; return d && !isNaN(d)
 
 // Grupos do WhatsApp de cada número: cada número só vê os próprios. Importa os membros como clientes com a origem do grupo.
 export default function Grupos({ headers }) {
+  const { hasPermission } = useAuth();
+  const podeImportar = hasPermission("configuracoes", "editar");
   const [numeros, setNumeros] = useState([{ id: 0, nome: "Principal" }]);
   const [numeroId, setNumeroId] = useState(0);
   const [grupos, setGrupos] = useState([]);
@@ -48,7 +51,7 @@ export default function Grupos({ headers }) {
     try {
       const r = await fetch(url(alvo.grupo, "importar"), { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ numero_id: numeroId, confirmar: true }) });
       const d = await r.json().catch(() => ({}));
-      if (r.ok) { setAlvo((a) => ({ ...a, resultado: d })); carregar(); } else setMsg({ tipo: "erro", texto: d.error || "Não foi possível importar" });
+      if (r.ok) { setAlvo((a) => ({ ...a, resultado: d })); carregar(); } else setMsg({ tipo: "erro", texto: d.error || d.message || "Não foi possível importar" });
     } catch { setMsg({ tipo: "erro", texto: "Erro de conexão" }); }
     setBusy(false);
   };
@@ -83,7 +86,7 @@ export default function Grupos({ headers }) {
               <p className="text-sm text-gray-100 truncate">{g.nome}</p>
               <p className="text-xs text-gray-500">{g.tamanho} participantes{g.importado ? ` · importado em ${fmtData(g.importado.quando)} (${g.importado.total} contatos)` : ""}</p>
             </div>
-            <button onClick={() => abrir(g)} className={btnPrimario}>{g.importado ? "Importar novos" : "Importar membros"}</button>
+            {podeImportar && <button onClick={() => abrir(g)} className={btnPrimario}>{g.importado ? "Importar novos" : "Importar membros"}</button>}
             <button onClick={() => exportar(g)} className={btnSecundario}>CSV</button>
           </li>
         ))}

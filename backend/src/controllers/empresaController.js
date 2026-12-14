@@ -216,6 +216,10 @@ exports.vincularAdmin = async (req, res) => {
     const { admin_id, role } = req.body;
 
     if (!admin_id) return res.status(400).json({ message: "admin_id obrigatório" });
+    // Mesma lista de roles do adminController (ROLE_RANK).
+    if (role !== undefined && role !== null && role !== "" && !["operator", "manager", "owner", "super_admin"].includes(role)) {
+      return res.status(400).json({ message: "Role inválida" });
+    }
 
     // Primeiro admin vinculado a empresa nasce Administrador (se ainda nao tem perfil).
     const [[{ outros }]] = await db.execute(

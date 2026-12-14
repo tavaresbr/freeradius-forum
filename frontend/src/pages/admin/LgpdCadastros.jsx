@@ -2,10 +2,14 @@ import React, { useEffect, useState } from "react";
 import Moldura from "../../components/admin/Moldura";
 import usePrivacidade from "../../hooks/usePrivacidade";
 
+const LIMITE = 50;
+
 export default function LgpdCadastros({ embutido = false }) {
   const { ligada: privacidade } = usePrivacidade();
   const [registros, setRegistros] = useState([]);
-  const [filteredRegistros, setFilteredRegistros] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [pagina, setPagina] = useState(1);
+  const [buscaAplicada, setBuscaAplicada] = useState("");
   const [erro, setErro] = useState("");
   const [loading, setLoading] = useState(true);
   const [busca, setBusca] = useState("");
@@ -32,44 +36,41 @@ export default function LgpdCadastros({ embutido = false }) {
       .catch(() => {});
   }, [token]);
 
+  // Busca no servidor (espera 500 ms) e volta para a pagina 1 quando filtro/busca mudam.
   useEffect(() => {
+    const t = setTimeout(() => { setBuscaAplicada(busca.trim()); setPagina(1); }, 500);
+    return () => clearTimeout(t);
+  }, [busca]);
+  useEffect(() => { setPagina(1); }, [filtros]);
+
+  useEffect(() => {
+    let cancelado = false;
     const fetchData = async () => {
       try {
         setLoading(true);
         setErro("");
-        const qs = queryFiltros();
-        const res = await fetch(`/api/lgpd${qs ? `?${qs}` : ""}`, {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        });
+        const p = new URLSearchParams(queryFiltros());
+        p.set("limit", String(LIMITE));
+        p.set("page", String(pagina));
+        if (buscaAplicada) p.set("q", buscaAplicada);
+        const res = await fetch(`/api/lgpd?${p.toString()}`, { headers: { Authorization: `Bearer ${token}` } });
         const data = await res.json();
-
+        if (cancelado) return;
         if (!res.ok) throw new Error(data.message);
-        setRegistros(data);
-        setFilteredRegistros(data);
+        setRegistros(data.itens || []);
+        setTotal(data.total || 0);
       } catch (err) {
-        setErro(err.message || "Erro ao buscar registros LGPD");
+        if (!cancelado) setErro(err.message || "Erro ao buscar registros LGPD");
       } finally {
-        setLoading(false);
+        if (!cancelado) setLoading(false);
       }
     };
 
     fetchData();
-  }, [token, filtros]);
+    return () => { cancelado = true; };
+  }, [token, filtros, pagina, buscaAplicada]);
 
-  useEffect(() => {
-    const filtered = registros.filter((r) => {
-      const searchTerm = busca.toLowerCase();
-      return (
-        r.nome?.toLowerCase().includes(searchTerm) ||
-        r.email?.toLowerCase().includes(searchTerm) ||
-        r.cpf?.includes(searchTerm) ||
-        r.telefone?.includes(searchTerm)
-      );
-    });
-    setFilteredRegistros(filtered);
-  }, [busca, registros]);
+  const filteredRegistros = registros;
 
   // Export com token curto de download (mesmo padrao da tela de Leads).
   // O CSV inclui o snapshot do termo aceito — prova de consentimento LGPD.
@@ -139,7 +140,7 @@ export default function LgpdCadastros({ embutido = false }) {
   };
 
   const stats = {
-    total: registros.length,
+    total,
     aceitos: registros.filter((r) => r.aceite).length,
     recusados: registros.filter((r) => !r.aceite).length
   };
@@ -200,11 +201,11 @@ export default function LgpdCadastros({ embutido = false }) {
             <div className="text-2xl font-bold text-white">{stats.total}</div>
           </div>
           <div className="bg-[#1a1d27] rounded-lg border border-gray-800 border border-green-800/30 p-6">
-            <div className="text-sm font-medium text-gray-400 mb-2">Aceites</div>
+            <div className="text-sm font-medium text-gray-400 mb-2">Aceites (nesta página)</div>
             <div className="text-2xl font-bold text-green-400">{stats.aceitos}</div>
           </div>
           <div className="bg-[#1a1d27] rounded-lg border border-gray-800 border border-red-800/30 p-6">
-            <div className="text-sm font-medium text-gray-400 mb-2">Recusados</div>
+            <div className="text-sm font-medium text-gray-400 mb-2">Recusados (nesta página)</div>
             <div className="text-2xl font-bold text-red-400">{stats.recusados}</div>
           </div>
         </div>
@@ -242,7 +243,7 @@ export default function LgpdCadastros({ embutido = false }) {
               <select value={filtros.aceite} onChange={mudaFiltro("aceite")} className="w-full px-3 py-2 bg-[#0d1117] border border-gray-700 text-white rounded-lg text-sm outline-none focus:ring-2 focus:ring-blue-500">
                 <option value="">Todos</option>
                 <option value="1">Aceitos</option>
-                <option value="0">Recusados</option>
+                <option value="0">Recusados (nesta página)</option>
               </select>
             </label>
             {opcoes.aps.length > 0 && (
@@ -413,7 +414,11 @@ export default function LgpdCadastros({ embutido = false }) {
         {/* Footer */}
         {filteredRegistros.length > 0 && (
           <div className="text-sm text-gray-400 text-center pb-4">
-            Exibindo {filteredRegistros.length} de {registros.length} registros
+            <div>Exibindo {filteredRegistros.length} de {total} registros (página {pagina} de {Math.max(1, Math.ceil(total / LIMITE))})</div>
+            <div className="mt-2 flex justify-center gap-2">
+              <button disabled={pagina <= 1 || loading} onClick={() => setPagina((n) => n - 1)} className="px-3 py-1 rounded border border-gray-700 disabled:opacity-40">Anterior</button>
+              <button disabled={pagina * LIMITE >= total || loading} onClick={() => setPagina((n) => n + 1)} className="px-3 py-1 rounded border border-gray-700 disabled:opacity-40">Próxima</button>
+            </div>
           </div>
         )}
       </div>

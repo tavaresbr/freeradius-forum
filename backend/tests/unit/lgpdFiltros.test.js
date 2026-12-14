@@ -170,3 +170,20 @@ test('exportarContatosLgpd: usa os filtros da tela, so com telefone, escopado e 
   assert.strictEqual(r3.statusCode, 400);
   assert.strictEqual(db.calls.length, 1);
 });
+
+test('getAllLgpd: sem limit = array com no maximo 500 e sem lgpd_termo; com limit (max 200) pagina e busca no servidor', async () => {
+  const db = criarDb(async (sql) => (/COUNT\(\*\)/.test(sql) ? [[{ total: 321 }]] : [[{ id: 1 }]]));
+  const c = ctrl(db);
+  await c.getAllLgpd(criarReq({ empresa_id: 3, query: {} }), criarRes());
+  assert.match(db.calls[0].sql, /LIMIT 500$/);
+  assert.ok(!/lgpd_termo/.test(db.calls[0].sql), 'termo completo so no CSV');
+  const res = criarRes();
+  await c.getAllLgpd(criarReq({ empresa_id: 3, query: { limit: '9999', page: '2', q: '50%_x' } }), res);
+  assert.deepStrictEqual(res.body, { itens: [{ id: 1 }], total: 321, pagina: 2, limite: 200 });
+  const lista = db.calls[1];
+  assert.match(lista.sql, /LIKE \?/);
+  assert.match(lista.sql, /LIMIT \? OFFSET \?$/);
+  assert.deepStrictEqual(lista.params.slice(-2), [200, 200]);
+  assert.strictEqual(lista.params[1], '%50\\%\\_x%');
+  assert.strictEqual(lista.params[0], 3);
+});

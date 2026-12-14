@@ -97,6 +97,30 @@ test('URL que resolve para endereco interno e recusada antes de qualquer conexao
   await assert.rejects(sgp.testar(cfg('https://sgp.exemplo.com.br')), /endereço não permitido/);
 });
 
+test('buscarTodos: exatamente 50.000 clientes funciona (so falha se houver dado alem do teto)', async () => {
+  sgp.urlPermitida = () => true;
+  sgp.verificarDns = async () => ({ address: '127.0.0.1', family: 4 });
+  const antes = servidor.listeners('request');
+  servidor.removeAllListeners('request');
+  servidor.on('request', (req, res) => {
+    let corpo = '';
+    req.on('data', (d) => { corpo += d; });
+    req.on('end', () => {
+      const { offset } = JSON.parse(corpo || '{}');
+      const n = offset >= 50000 ? 0 : 100;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ clientes: Array.from({ length: n }, (_, i) => ({ nome: `n${offset + i}` })) }));
+    });
+  });
+  try {
+    const todos = await sgp.buscarTodos(cfg(`http://sgp.exemplo.invalid:${porta}`));
+    assert.strictEqual(todos.length, 50000);
+  } finally {
+    servidor.removeAllListeners('request');
+    for (const f of antes) servidor.on('request', f);
+  }
+});
+
 test('buscarTodos: chegar ao teto de paginas com a ultima cheia e erro (nao trunca em silencio)', async () => {
   sgp.urlPermitida = () => true;
   sgp.verificarDns = async () => ({ address: '127.0.0.1', family: 4 });

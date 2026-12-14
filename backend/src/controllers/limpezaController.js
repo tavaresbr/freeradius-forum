@@ -1,6 +1,18 @@
 const db = require("../../db");
 
-exports.limparRadius = async (req, res) => {
+// Confirmacao conferida no SERVIDOR (corpo ou query): sem ela, qualquer clique/token solto apagaria a base.
+function confirmado(req) {
+  const c = (req.body && req.body.confirmar) ?? (req.query && req.query.confirmar);
+  return c === "LIMPAR";
+}
+function exigeConfirmacao(handler) {
+  return (req, res) => {
+    if (!confirmado(req)) return res.status(400).json({ message: 'Confirmação obrigatória: envie confirmar = "LIMPAR".' });
+    return handler(req, res);
+  };
+}
+
+exports.limparRadius = exigeConfirmacao(async (req, res) => {
   try {
     // Limpar apenas usuários da empresa via radius_users
     const [users] = await db.query(
@@ -20,9 +32,9 @@ exports.limparRadius = async (req, res) => {
     console.error("Erro ao limpar RADIUS:", error);
     res.status(500).json({ message: "Erro ao limpar RADIUS." });
   }
-};
+});
 
-exports.limparPagamentos = async (req, res) => {
+exports.limparPagamentos = exigeConfirmacao(async (req, res) => {
   try {
     await db.query("DELETE FROM pagamentos WHERE empresa_id = ?", [req.empresa_id]);
     res.json({ message: "Pagamentos limpos com sucesso." });
@@ -30,9 +42,9 @@ exports.limparPagamentos = async (req, res) => {
     console.error("Erro ao limpar pagamentos:", error);
     res.status(500).json({ message: "Erro ao limpar pagamentos." });
   }
-};
+});
 
-exports.limparLGPD = async (req, res) => {
+exports.limparLGPD = exigeConfirmacao(async (req, res) => {
   try {
     await db.query("DELETE FROM leads WHERE empresa_id = ? AND origem = 'lgpd'", [req.empresa_id]);
     res.json({ message: "Logins LGPD limpos com sucesso." });
@@ -40,4 +52,4 @@ exports.limparLGPD = async (req, res) => {
     console.error("Erro ao limpar LGPD:", error);
     res.status(500).json({ message: "Erro ao limpar logins LGPD." });
   }
-};
+});

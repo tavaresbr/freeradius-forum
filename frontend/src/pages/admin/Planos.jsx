@@ -86,7 +86,7 @@ export default function Planos() {
       });
       if (!res.ok) {
         const corpo = await res.json().catch(() => ({}));
-        throw new Error(corpo.error || "Erro ao salvar plano");
+        throw new Error(corpo.message || corpo.error || "Erro ao salvar plano");
       }
       setShowModal(false);
       setEditando(null);

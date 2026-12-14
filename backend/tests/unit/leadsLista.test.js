@@ -20,13 +20,13 @@ function ctrl(db) {
 }
 const req = (query = {}) => criarReq({ empresa_id: 7, query });
 
-test('lista sem limit: array completo, so colunas da lista (sem lgpd_termo/mac/ip), sempre por empresa', async () => {
+test('lista sem limit: array de no maximo 500 linhas, so colunas da lista (sem lgpd_termo/mac/ip), sempre por empresa', async () => {
   const db = criarDb(() => [[{ id: 1 }]]);
   const res = criarRes();
   await ctrl(db).listarLeads(req(), res);
   assert.deepStrictEqual(res.body, [{ id: 1 }]);
   const q = db.calls[0];
-  assert.match(q.sql, /WHERE empresa_id = \? ORDER BY criado_em DESC, id DESC$/);
+  assert.match(q.sql, /WHERE empresa_id = \? ORDER BY criado_em DESC, id DESC LIMIT 500$/);
   assert.ok(!/SELECT \*/.test(q.sql));
   for (const col of ['lgpd_termo', ' mac', ' ip,', 'ap_mac', 'ssid']) assert.ok(!q.sql.includes(col), col);
   for (const col of ['nome', 'cpf', 'cnpj', 'telefone', 'whatsapp_optout', 'criado_em', 'sistema_origem', 'observacoes', 'data_nascimento']) assert.ok(q.sql.includes(col), col);
@@ -49,7 +49,7 @@ test('lista com limit: { itens, total, pagina, limite }, LIMIT/OFFSET e COUNT co
   assert.deepStrictEqual(conta.params, lista.params.slice(0, -2));
   const grande = criarRes();
   await ctrl(criarDb(() => [[{ total: 0 }]])).listarLeads(req({ limit: '999999' }), grande);
-  assert.strictEqual(grande.body.limite, 1000, 'limite maximo');
+  assert.strictEqual(grande.body.limite, 200, 'limite maximo');
 });
 
 test('filtros so aceitam texto (objeto/array no query nao vira SQL) e "todos" nao filtra', async () => {

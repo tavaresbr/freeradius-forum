@@ -314,20 +314,35 @@ exports.montarFiltrosLgpd = montarFiltrosLgpd;
 exports.getAllLgpd = async (req, res) => {
   try {
     const temEq = await temColuna("leads", "mikrotik_id");
-    const { where, params } = montarFiltrosLgpd(req.query, req.empresa_id, { comEquipamento: temEq });
-    const [rows] = await db.query(
+    let { where, params } = montarFiltrosLgpd(req.query, req.empresa_id, { comEquipamento: temEq });
+    // Busca por texto no servidor (a tela nao recebe mais a base inteira).
+    const qTxt = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 80) : "";
+    if (qTxt) {
+      where += " AND (l.nome LIKE ? OR l.email LIKE ? OR l.cpf LIKE ? OR l.telefone LIKE ?)";
+      const like = `%${qTxt.replace(/[\\%_]/g, "\\$&")}%`;
+      params = [...params, like, like, like, like];
+    }
+    // Sem lgpd_termo na lista (texto longo por linha): o termo completo fica no CSV de consentimento.
+    const base =
       `SELECT l.id, l.cpf, l.email, l.nome, l.telefone, l.mac, l.ip, l.origem,
               l.ap_mac, l.ssid, ap.nome AS ap_nome, ${COLS_EQUIP(temEq)},
-              l.lgpd_aceite as aceite, l.lgpd_aceite_em, l.lgpd_termo, l.criado_em
+              l.lgpd_aceite as aceite, l.lgpd_aceite_em, l.criado_em
        FROM leads l
        LEFT JOIN access_points ap
          ON ap.mac = l.ap_mac AND ap.empresa_id = l.empresa_id
        ${JOIN_EQUIP(temEq)}
        WHERE ${where}
-       ORDER BY ${DATA_EXPR} DESC`,
-      params
-    );
-    res.json(rows);
+       ORDER BY ${DATA_EXPR} DESC`;
+    // Sem `limit`: array com no maximo 500 linhas. Com `limit` (max 200): { itens, total, pagina, limite }.
+    const limit = Math.min(parseInt(req.query.limit, 10) || 0, 200);
+    if (limit <= 0) {
+      const [rows] = await db.query(`${base} LIMIT 500`, params);
+      return res.json(rows);
+    }
+    const pagina = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const [itens] = await db.query(`${base} LIMIT ? OFFSET ?`, [...params, limit, (pagina - 1) * limit]);
+    const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM leads l WHERE ${where}`, params);
+    res.json({ itens, total: Number(total), pagina, limite: limit });
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ message: err.message });
     console.error("Erro ao buscar cadastros LGPD:", err);
