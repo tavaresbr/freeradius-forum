@@ -925,7 +925,7 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
                   >
                     {scanData.interfaces?.map(i => (
                       <option key={i.name} value={i.name} disabled={i.wan || i.bridge || i.tunel}>
-                        {i.name} ({i.type}){i.wan ? " [WAN - nao usar]" : ""}{i.tunel ? " [VPN/tunel - nao usar]" : ""}{i.bridge ? " [porta de bridge]" : ""}{i.disabled === "true" ? " [desabilitada]" : ""}
+                        {i.name} ({i.type}){i.wan ? " [WAN - nao usar]" : ""}{i.tunel ? " [VPN/tunel - nao usar]" : ""}{i.bridge ? " [porta de bridge]" : ""}{i.disabled === "true" ? " [desabilitada]" : ""}{/^(wlan|wifi)/i.test(i.name) && !i.wan && !i.tunel && !i.bridge ? " - Usar para Wi-Fi do Hotspot" : ""}
                       </option>
                     ))}
                   </select>
