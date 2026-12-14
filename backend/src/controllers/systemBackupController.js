@@ -5,7 +5,7 @@ const { idSeguro } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 const jwt = require("jsonwebtoken");
-const { criarBackupInterno, executar } = require("./systemBackupController.internal");
+const { criarBackupInterno, executar, tomarTrava, liberarTrava } = require("./systemBackupController.internal");
 const { ehDonoPlataforma } = require("../utils/donoPlataforma");
 
 const PROJECT_ROOT = "/var/www/hotspot";
@@ -77,13 +77,17 @@ async function criarBackup(req, res) {
 // ---------------------------------------------------------------------------
 // POST /api/system/backups/:id/restaurar
 // ---------------------------------------------------------------------------
-let restoreEmAndamento = false;
-
 async function restaurarBackup(req, res) {
-  if (restoreEmAndamento) {
-    return res.status(409).json({ message: "Já existe uma restauração em andamento. Aguarde terminar." });
+  const trava = tomarTrava("restore");
+  if (!trava.ok) {
+    return res.status(409).json({
+      message: trava.emAndamento === "apply"
+        ? "Há uma atualização sendo aplicada. Aguarde terminar antes de restaurar."
+        : "Já existe uma restauração em andamento. Aguarde terminar.",
+    });
   }
-  restoreEmAndamento = true;
+  // Depois de responder com sucesso a trava fica presa ate o pm2 restart (ou ate ele falhar).
+  let manterTrava = false;
   try {
     const { id } = req.params;
 
@@ -149,10 +153,13 @@ async function restaurarBackup(req, res) {
     });
 
     // Restart PM2 after response is sent
+    manterTrava = true;
     setTimeout(() => {
-      executar("pm2", ["restart", "all"], { timeout: 60000 }).catch((restartErr) => {
-        console.error("Erro ao reiniciar PM2:", restartErr);
-      });
+      executar("pm2", ["restart", "all"], { timeout: 60000 })
+        .catch((restartErr) => {
+          console.error("Erro ao reiniciar PM2:", restartErr);
+          liberarTrava("restore");
+        });
     }, 1500);
   } catch (err) {
     console.error("Erro ao restaurar backup:", err);
@@ -160,7 +167,7 @@ async function restaurarBackup(req, res) {
       message: err && err.code === "ETIMEDOUT" ? "Restauração excedeu o tempo limite" : "Erro ao restaurar backup",
     });
   } finally {
-    restoreEmAndamento = false;
+    if (!manterTrava) liberarTrava("restore");
   }
 }
 

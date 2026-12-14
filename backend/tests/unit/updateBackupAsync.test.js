@@ -9,6 +9,14 @@ process.env.JWT_SECRET = 'segredo-de-teste';
 const BACKUPS = '/var/www/hotspot/backups';
 
 // spawn falso: comportamento por comando ('ok' | 'trava'); registra chamadas.
+function criarTrava() {
+  let t = null;
+  return {
+    tomarTrava: (n) => (t ? { ok: false, emAndamento: t } : ((t = n), { ok: true })),
+    liberarTrava: (n) => { if (t === n) t = null; },
+  };
+}
+
 function fakeSpawn(modo = () => 'ok') {
   const chamadas = [];
   const orig = cp.spawn;
@@ -16,6 +24,7 @@ function fakeSpawn(modo = () => 'ok') {
     const f = new EventEmitter();
     f.stdout = new EventEmitter(); f.stderr = new EventEmitter();
     f.kill = () => setImmediate(() => f.emit('close', null, 'SIGKILL'));
+    f.pid = undefined;
     chamadas.push({ cmd, args, opts });
     if (modo(cmd, args) === 'ok') setImmediate(() => f.emit('close', 0, null));
     return f;
@@ -77,6 +86,7 @@ test('apply: segundo apply simultaneo responde 409 e a trava e liberada depois',
     db,
     extras: {
       'src/controllers/systemBackupController.internal.js': {
+        ...criarTrava(),
         criarBackupInterno: () => new Promise((r) => { liberar = r; }),
         executar: async () => ({}),
       },
@@ -110,6 +120,7 @@ test('restore: segundo restore simultaneo = 409 e timeout vira 500 com mensagem 
       extras: {
         'src/utils/donoPlataforma.js': { ehDonoPlataforma: async () => true, limparCacheDono() {} },
         'src/controllers/systemBackupController.internal.js': {
+          ...criarTrava(),
           criarBackupInterno: async () => ({}),
           executar: () => new Promise((_, rej) => { destravar = () => rej(Object.assign(new Error('mysql excedeu'), { code: 'ETIMEDOUT' })); }),
         },
@@ -125,4 +136,38 @@ test('restore: segundo restore simultaneo = 409 e timeout vira 500 com mensagem 
     assert.equal(r1.statusCode, 500);
     assert.match(r1.body.message, /tempo limite/);
   } finally { fs.existsSync = origEx; }
+});
+
+test('executar (real): timeout rejeita rapido e mata o neto que segura o pipe', async () => {
+  const { executar } = internal();
+  const marca = `31.${process.pid}`; // duracao unica do sleep neto
+  const ini = Date.now();
+  await assert.rejects(
+    () => executar('sh', ['-c', `sleep ${marca} & wait`], { timeout: 400 }),
+    (e) => e.code === 'ETIMEDOUT'
+  );
+  assert.ok(Date.now() - ini < 3000, 'deve rejeitar em menos de 3 s');
+  await new Promise((r) => setTimeout(r, 300));
+  const vivo = cp.spawnSync('sh', ['-c', `ps -eo args | grep -F "sleep ${marca}" | grep -v grep`]).stdout.toString().trim();
+  assert.equal(vivo, '', 'o sleep neto deve ter sido morto');
+});
+
+test('executar (real): sucesso devolve a saida e comando com erro rejeita com codigo', async () => {
+  const { executar } = internal();
+  const ok = await executar('sh', ['-c', 'echo oi']);
+  assert.match(ok.stdout, /oi/);
+  await assert.rejects(() => executar('sh', ['-c', 'exit 3']), (e) => e.code === 3);
+});
+
+test('trava compartilhada: apply e restore se excluem (409 dizendo o que esta rodando)', async () => {
+  const { tomarTrava, liberarTrava } = internal();
+  assert.equal(tomarTrava('apply').ok, true);
+  const r = tomarTrava('restore');
+  assert.equal(r.ok, false);
+  assert.equal(r.emAndamento, 'apply');
+  liberarTrava('restore'); // quem nao e' dono nao libera
+  assert.equal(tomarTrava('restore').ok, false);
+  liberarTrava('apply');
+  assert.equal(tomarTrava('restore').ok, true);
+  liberarTrava('restore');
 });

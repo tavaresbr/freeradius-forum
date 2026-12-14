@@ -154,7 +154,8 @@ echo ""
 echo "Gerando credenciais seguras..."
 
 generate_password() {
-  openssl rand -base64 32 | tr -d '/+=' | head -c "$1"
+  # pede o dobro de bytes (depois de tirar / + = e quebras de linha sobra bem mais que $1 caracteres)
+  openssl rand -base64 $(( $1 * 2 )) | tr -d '/+=\n' | head -c "$1"
 }
 
 MYSQL_PASS=$(generate_password 24)
@@ -164,6 +165,39 @@ WG_PASS=$(generate_password 16)
 ADMIN_PASS=$(generate_password 14)
 POSTGRES_PASS=$(generate_password 24)
 MYSQL_ROOT_PASS=$(generate_password 24)
+
+# Reinstalacao: reaproveita os segredos de uma instalacao anterior. Senha nova nao bateria com o
+# MySQL/Evolution que ja existem (CREATE USER IF NOT EXISTS nao troca senha) e invalidaria os tokens.
+INSTALL_DIR="/var/www/hotspot"
+OLD_ENV="${INSTALL_DIR}/backend/.env"
+OLD_CRED="/root/hotspot-credenciais.txt"
+REINSTALACAO=0
+valor_env() { grep -E "^$1=" "$OLD_ENV" 2>/dev/null | head -n1 | cut -d= -f2- || true; }
+if [ -d "$INSTALL_DIR" ]; then
+  REINSTALACAO=1
+  if [ -f "$OLD_ENV" ]; then
+    v=$(valor_env DB_PASSWORD);        [ -n "$v" ] && MYSQL_PASS="$v"
+    v=$(valor_env JWT_SECRET);         [ -n "$v" ] && [ "${#v}" -ge 32 ] && JWT_SECRET="$v"
+    v=$(valor_env EVOLUTION_API_KEY);  [ -n "$v" ] && EVO_API_KEY="$v"
+    v=$(valor_env WG_PASS);            [ -n "$v" ] && WG_PASS="$v"
+  fi
+  if [ -f "$OLD_CRED" ]; then
+    v=$(awk '/Usuario: root/{getline; print $2; exit}' "$OLD_CRED" 2>/dev/null || true); [ -n "$v" ] && MYSQL_ROOT_PASS="$v"
+    v=$(awk '/POSTGRESQL/{f=1} f&&/Senha:/{print $2; exit}' "$OLD_CRED" 2>/dev/null || true); [ -n "$v" ] && POSTGRES_PASS="$v"
+  fi
+  echo "  Instalacao anterior encontrada em ${INSTALL_DIR}: senhas e segredos existentes serao REAPROVEITADOS."
+fi
+
+# Arquivos de opcoes do MySQL (0600): a senha nunca vai na linha de comando (aparece em ps).
+umask 077
+MYSQL_TMP=$(mktemp -d)
+trap 'rm -rf "$MYSQL_TMP"' EXIT
+MYSQL_ROOT_CNF="${MYSQL_TMP}/root.cnf"
+MYSQL_APP_CNF="${MYSQL_TMP}/app.cnf"
+printf '[client]\nuser=root\npassword="%s"\n' "$MYSQL_ROOT_PASS" > "$MYSQL_ROOT_CNF"
+printf '[client]\nuser=hotspotuser\npassword="%s"\n' "$MYSQL_PASS" > "$MYSQL_APP_CNF"
+chmod 600 "$MYSQL_ROOT_CNF" "$MYSQL_APP_CNF"
+umask 022
 
 echo ""
 echo "============================================================"
@@ -337,8 +371,26 @@ fi
 # ============================================================
 echo ""
 echo "==> [6/16] Instalando codigo fonte..."
-rm -rf /var/www/hotspot
-mv hotspot_temp/hotspot /var/www/hotspot
+BACKUP_ANTIGO=""
+if [ -d "$INSTALL_DIR" ]; then
+  # NAO apaga: uploads, certificados, tokens, backups e o .env antigo ficam em ${INSTALL_DIR}.bak-<data>
+  BACKUP_ANTIGO="${INSTALL_DIR}.bak-$(date +%Y%m%d-%H%M%S)"
+  mv "$INSTALL_DIR" "$BACKUP_ANTIGO"
+  echo "  ATENCAO: ${INSTALL_DIR} ja existia e foi MOVIDO (nao apagado) para:"
+  echo "           ${BACKUP_ANTIGO}"
+fi
+mv hotspot_temp/hotspot "$INSTALL_DIR"
+if [ -n "$BACKUP_ANTIGO" ]; then
+  # restaura o que e' dado do cliente (nunca vem no pacote)
+  for rel in backend/uploads backend/certificados backend/tokens backups frontend/public/uploads/logos; do
+    if [ -d "${BACKUP_ANTIGO}/${rel}" ]; then
+      mkdir -p "${INSTALL_DIR}/${rel}"
+      cp -a "${BACKUP_ANTIGO}/${rel}/." "${INSTALL_DIR}/${rel}/" \
+        && echo "  Restaurado: ${rel}" || echo "  AVISO: falha ao restaurar ${rel} (copie a mao de ${BACKUP_ANTIGO})"
+    fi
+  done
+  chmod 700 "${INSTALL_DIR}/backups" 2>/dev/null || true
+fi
 echo "  Instalado em /var/www/hotspot"
 
 # ============================================================
@@ -352,23 +404,33 @@ systemctl enable mysql 2>/dev/null
 systemctl start mysql 2>/dev/null
 
 # Configurar root (MySQL recem instalado pode ter auth via socket)
-mysql -uroot -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${MYSQL_ROOT_PASS}';" 2>/dev/null
-if [ $? -ne 0 ]; then
+# (a senha vai por stdin: nunca no argv)
+if mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -e "SELECT 1" >/dev/null 2>&1; then
+  echo "  Root do MySQL ja usa a senha esperada"
+elif echo "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${MYSQL_ROOT_PASS}';" | mysql -uroot 2>/dev/null; then
+  :
+else
   # Tentar sem senha (MySQL recem instalado)
-  mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${MYSQL_ROOT_PASS}';" 2>/dev/null
-  if [ $? -ne 0 ]; then
+  if ! echo "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY '${MYSQL_ROOT_PASS}';" | mysql 2>/dev/null; then
     echo "  AVISO: Nao foi possivel alterar senha do root MySQL"
     echo "  Tentando autenticacao via socket..."
   fi
 fi
 
-mysql -uroot -p"${MYSQL_ROOT_PASS}" -e "CREATE DATABASE IF NOT EXISTS hotspot CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" 2>/dev/null
-mysql -uroot -p"${MYSQL_ROOT_PASS}" -e "CREATE USER IF NOT EXISTS 'hotspotuser'@'localhost' IDENTIFIED BY '${MYSQL_PASS}';" 2>/dev/null
-mysql -uroot -p"${MYSQL_ROOT_PASS}" -e "GRANT ALL PRIVILEGES ON hotspot.* TO 'hotspotuser'@'localhost'; FLUSH PRIVILEGES;" 2>/dev/null
+# Erros do MySQL ficam visiveis (antes iam para /dev/null e a instalacao seguia com senha divergente)
+mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -e "CREATE DATABASE IF NOT EXISTS hotspot CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" \
+  || echo "  ERRO: nao foi possivel criar o banco 'hotspot'"
+mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -e "CREATE USER IF NOT EXISTS 'hotspotuser'@'localhost' IDENTIFIED BY '${MYSQL_PASS}';" \
+  || echo "  ERRO: nao foi possivel criar o usuario hotspotuser"
+# CREATE USER IF NOT EXISTS nao troca a senha de um usuario que ja existe: forca a senha desta instalacao
+mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -e "ALTER USER 'hotspotuser'@'localhost' IDENTIFIED BY '${MYSQL_PASS}';" \
+  || echo "  ERRO: nao foi possivel definir a senha do hotspotuser (o backend nao vai conectar)"
+mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -e "GRANT ALL PRIVILEGES ON hotspot.* TO 'hotspotuser'@'localhost'; FLUSH PRIVILEGES;" \
+  || echo "  ERRO: nao foi possivel conceder permissoes ao hotspotuser"
 
 if [ -f "/var/www/hotspot/backend/jobs/estrutura.sql" ]; then
   echo "  Importando estrutura do banco..."
-  mysql -u hotspotuser -p"${MYSQL_PASS}" hotspot < /var/www/hotspot/backend/jobs/estrutura.sql 2>&1
+  mysql --defaults-extra-file="$MYSQL_APP_CNF" hotspot < /var/www/hotspot/backend/jobs/estrutura.sql 2>&1
   if [ $? -eq 0 ]; then
     echo "  Banco importado com sucesso"
   else
@@ -377,7 +439,7 @@ if [ -f "/var/www/hotspot/backend/jobs/estrutura.sql" ]; then
 fi
 
 # Verificar se seed foi inserido
-ADMIN_COUNT=$(mysql -u hotspotuser -p"${MYSQL_PASS}" hotspot -sN -e "SELECT COUNT(*) FROM admins;" 2>/dev/null || echo "0")
+ADMIN_COUNT=$(mysql --defaults-extra-file="$MYSQL_APP_CNF" hotspot -sN -e "SELECT COUNT(*) FROM admins;" 2>/dev/null || echo "0")
 if [ "$ADMIN_COUNT" -gt 0 ]; then
   echo "  Admin seed OK (${ADMIN_COUNT} admin(s))"
 else
@@ -391,6 +453,8 @@ echo ""
 echo "==> [8/16] Configurando backend..."
 cd /var/www/hotspot/backend
 
+# umask 077: o arquivo ja nasce 0600 (sem janela legivel antes do chmod)
+umask 077
 cat > .env <<EOF
 PORT=${BACKEND_PORT}
 DB_HOST=127.0.0.1
@@ -423,7 +487,17 @@ EOF
 if grep -Eq 'UPDATE_PUBLIC_KEY: *"[^"]+"' src/constants/updatePublicKey.js 2>/dev/null; then
   echo "UPDATE_EXIGIR_ASSINATURA=1" >> .env
 fi
+# Reinstalacao: traz do .env anterior as chaves que o instalador nao gera (ANTHROPIC, ROUTER_ADMIN_*, ...)
+if [ -n "${BACKUP_ANTIGO:-}" ] && [ -f "${BACKUP_ANTIGO}/backend/.env" ]; then
+  while IFS= read -r linha; do
+    chave="${linha%%=*}"
+    case "$chave" in ''|\#*|*[!A-Za-z0-9_]*) continue ;; esac
+    grep -q "^${chave}=" .env || echo "$linha" >> .env
+  done < "${BACKUP_ANTIGO}/backend/.env"
+  echo "  Chaves extras do .env anterior preservadas"
+fi
 chmod 600 .env
+umask 022
 echo "  .env gerado (permissao 600)"
 
 echo "  Instalando dependencias (npm install)..."
@@ -432,6 +506,7 @@ echo "  Dependencias instaladas"
 
 echo "  Criando diretorio de backups..."
 mkdir -p /var/www/hotspot/backups
+chmod 700 /var/www/hotspot/backups
 
 echo "  Criando diretorio de uploads de campanhas..."
 mkdir -p /var/www/hotspot/backend/uploads/campanhas
@@ -446,7 +521,7 @@ done
 # Senha do super admin: aleatoria (o seed traz admin123, publico). Falhou = mantem o seed e avisa.
 echo "  Definindo senha aleatoria do admin..."
 ADMIN_HASH=$(ADMIN_PASS="$ADMIN_PASS" node -e 'process.stdout.write(require("bcryptjs").hashSync(process.env.ADMIN_PASS, 10))' 2>/dev/null)
-if [ -n "$ADMIN_HASH" ] && mysql -u hotspotuser -p"${MYSQL_PASS}" hotspot -e "UPDATE admins SET password='${ADMIN_HASH}' WHERE email='admin@empresa.com'" 2>/dev/null; then
+if [ -n "$ADMIN_HASH" ] && echo "UPDATE admins SET password='${ADMIN_HASH}' WHERE email='admin@empresa.com'" | mysql --defaults-extra-file="$MYSQL_APP_CNF" hotspot 2>/dev/null; then
   echo "  Senha do admin definida (consta em /root/hotspot-credenciais.txt)"
 else
   ADMIN_PASS="admin123"
@@ -455,7 +530,7 @@ fi
 
 echo "  Iniciando com PM2..."
 pm2 delete hotspot-api 2>/dev/null || true
-pm2 start server.js --name hotspot-api
+NODE_ENV=production pm2 start server.js --name hotspot-api --update-env
 pm2 save
 pm2 startup 2>/dev/null || true
 echo "  Backend rodando na porta ${BACKEND_PORT}"
