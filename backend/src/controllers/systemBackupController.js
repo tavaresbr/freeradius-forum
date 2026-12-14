@@ -5,7 +5,7 @@ const { idSeguro } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 const jwt = require("jsonwebtoken");
-const { criarBackupInterno, executar, tomarTrava, liberarTrava, liberarTravaApos, envFrontend, reiniciarApp } = require("./systemBackupController.internal");
+const { criarBackupInterno, executar, tomarTrava, liberarTrava, liberarTravaApos, envBuildFrontend, reiniciarApp } = require("./systemBackupController.internal");
 const { ehDonoPlataforma } = require("../utils/donoPlataforma");
 
 const PROJECT_ROOT = "/var/www/hotspot";
@@ -143,7 +143,7 @@ async function restaurarBackup(req, res) {
     // --- Rebuild frontend ---
     await executar("npm", ["run", "build"], {
       cwd: path.join(PROJECT_ROOT, "frontend"),
-      env: envFrontend(),
+      env: envBuildFrontend(),
       timeout: 10 * 60 * 1000,
     });
 

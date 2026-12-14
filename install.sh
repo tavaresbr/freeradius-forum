@@ -173,8 +173,21 @@ OLD_ENV="${INSTALL_DIR}/backend/.env"
 OLD_CRED="/root/hotspot-credenciais.txt"
 REINSTALACAO=0
 ADMIN_PASS_ANTIGA=""
+# FONTE_ANTIGA = pasta que guarda a instalacao anterior de verdade (segredos, uploads, .wg-easy).
+# Normalmente e' o proprio INSTALL_DIR. Se uma execucao anterior abortou depois de mover o codigo
+# antigo, INSTALL_DIR ficou incompleto (sem backend/.env): a fonte passa a ser o ${INSTALL_DIR}.bak-*
+# mais recente que tenha backend/.env.
+FONTE_ANTIGA=""
+if [ -f "${INSTALL_DIR}/backend/.env" ]; then
+  FONTE_ANTIGA="$INSTALL_DIR"
+else
+  for d in $(ls -1d "${INSTALL_DIR}".bak-* 2>/dev/null | sort); do
+    [ -f "${d}/backend/.env" ] && FONTE_ANTIGA="$d"
+  done
+  [ -n "$FONTE_ANTIGA" ] && OLD_ENV="${FONTE_ANTIGA}/backend/.env"
+fi
 valor_env() { grep -E "^$1=" "$OLD_ENV" 2>/dev/null | head -n1 | cut -d= -f2- || true; }
-if [ -d "$INSTALL_DIR" ]; then
+if [ -d "$INSTALL_DIR" ] || [ -n "$FONTE_ANTIGA" ]; then
   REINSTALACAO=1
   if [ -f "$OLD_ENV" ]; then
     v=$(valor_env DB_PASSWORD);        [ -n "$v" ] && MYSQL_PASS="$v"
@@ -187,7 +200,7 @@ if [ -d "$INSTALL_DIR" ]; then
     v=$(awk '/POSTGRESQL/{f=1} f&&/Senha:/{print $2; exit}' "$OLD_CRED" 2>/dev/null || true); [ -n "$v" ] && POSTGRES_PASS="$v"
     ADMIN_PASS_ANTIGA=$(awk '/LOGIN ADMIN/{f=1} f&&/Senha:/{print $2; exit}' "$OLD_CRED" 2>/dev/null || true)
   fi
-  echo "  Instalacao anterior encontrada em ${INSTALL_DIR}: senhas e segredos existentes serao REAPROVEITADOS."
+  echo "  Instalacao anterior encontrada em ${FONTE_ANTIGA:-$INSTALL_DIR}: senhas e segredos existentes serao REAPROVEITADOS."
 fi
 
 # Arquivos de opcoes do MySQL (0600): a senha nunca vai na linha de comando (aparece em ps).
@@ -346,8 +359,11 @@ if [ -f "$FREERADIUS_SQL" ]; then
 fi
 
 # Habilitar sqlcounter
+# So copia se o enabled nao existir ou nao tiver o totalcounter (nao sobrescreve o customizado)
 if [ -f "/etc/freeradius/3.0/mods-available/sqlcounter" ]; then
-  cp -f /etc/freeradius/3.0/mods-available/sqlcounter /etc/freeradius/3.0/mods-enabled/sqlcounter 2>/dev/null
+  if [ ! -e "/etc/freeradius/3.0/mods-enabled/sqlcounter" ] || ! grep -q "totalcounter" /etc/freeradius/3.0/mods-enabled/sqlcounter 2>/dev/null; then
+    cp -f /etc/freeradius/3.0/mods-available/sqlcounter /etc/freeradius/3.0/mods-enabled/sqlcounter 2>/dev/null
+  fi
 fi
 
 # Habilitar CoA
@@ -358,6 +374,9 @@ fi
 # Corrigir permissoes (CRITICO - sem isso FreeRADIUS nao inicia)
 chown -R freerad:freerad /etc/freeradius/3.0/
 echo "  Permissoes corrigidas"
+
+# Os arquivos extraidos tem a senha do banco: nao deixa copia solta ao lado do instalador
+rm -rf "${SCRIPT_DIR}/freeradius_conf"
 
 # Testar config antes de reiniciar
 echo "  Testando configuracao..."
@@ -374,7 +393,44 @@ fi
 echo ""
 echo "==> [6/16] Instalando codigo fonte..."
 BACKUP_ANTIGO=""
-if [ -d "$INSTALL_DIR" ]; then
+MOVEU_ANTIGO=0
+DUMP_ANTES=""
+BANCO_JA_VERIFICADO=0
+
+# Dump do banco ANTES de mexer em qualquer pasta (se o dump falhar nada foi movido). O MySQL ja esta
+# instalado (passo 4); se o acesso root ainda nao bate, o passo 7 repete a verificacao como antes.
+if [ -n "$FONTE_ANTIGA" ] || [ -d "$INSTALL_DIR" ]; then
+  systemctl start mysql 2>/dev/null
+  N_PRE=$(mysql --defaults-extra-file="$MYSQL_ROOT_CNF" -sN -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='hotspot'" 2>/dev/null)
+  if [[ "$N_PRE" =~ ^[0-9]+$ ]]; then
+    BANCO_JA_VERIFICADO=1
+    if [ "$N_PRE" -gt 0 ]; then
+      DUMP_ANTES="/root/hotspot-db-antes-reinstalacao-$(date +%Y%m%d-%H%M%S).sql.gz"
+      echo "  Banco 'hotspot' ja tem ${N_PRE} tabela(s): fazendo dump completo em ${DUMP_ANTES} (antes de mover o codigo)..."
+      if ! ( umask 077; set -o pipefail; mysqldump --defaults-extra-file="$MYSQL_ROOT_CNF" --single-transaction --quick --routines --triggers hotspot | gzip > "$DUMP_ANTES" ); then
+        rm -f "$DUMP_ANTES"
+        error_exit "o dump do banco existente falhou; nada foi movido nem alterado. O codigo antigo continua em ${FONTE_ANTIGA:-$INSTALL_DIR}" "Backup do banco"
+      fi
+      chmod 600 "$DUMP_ANTES"
+    fi
+  fi
+fi
+
+if [ -n "$FONTE_ANTIGA" ] && [ "$FONTE_ANTIGA" != "$INSTALL_DIR" ]; then
+  # Reexecucao apos abort: a instalacao antiga ja esta em ${INSTALL_DIR}.bak-*. NAO cria outro .bak
+  # em cima da pasta incompleta; a incompleta e' so afastada (nunca apagada).
+  BACKUP_ANTIGO="$FONTE_ANTIGA"
+  echo "  Reexecucao: usando ${BACKUP_ANTIGO} como fonte de segredos, uploads, certificados, backups e VPN"
+  if [ -d "${BACKUP_ANTIGO}/infra/wireguard/.wg-easy" ] && command -v docker >/dev/null 2>&1; then
+    docker stop wg-easy >/dev/null 2>&1 || true
+  fi
+  if [ -e "$INSTALL_DIR" ]; then
+    INCOMPLETO="${INSTALL_DIR}.incompleto-$(date +%Y%m%d-%H%M%S)"
+    mv "$INSTALL_DIR" "$INCOMPLETO" \
+      || error_exit "nao foi possivel afastar a pasta incompleta ${INSTALL_DIR}" "Instalacao do codigo"
+    echo "  Pasta incompleta de uma execucao anterior afastada para ${INCOMPLETO} (pode apagar depois)"
+  fi
+elif [ -d "$INSTALL_DIR" ]; then
   # NAO apaga: uploads, certificados, tokens, backups e o .env antigo ficam em ${INSTALL_DIR}.bak-<data>
   BACKUP_ANTIGO="${INSTALL_DIR}.bak-$(date +%Y%m%d-%H%M%S)"
   # a VPN para antes: o wg-easy grava em .wg-easy e a copia precisa sair consistente
@@ -383,11 +439,12 @@ if [ -d "$INSTALL_DIR" ]; then
   fi
   mv "$INSTALL_DIR" "$BACKUP_ANTIGO" \
     || error_exit "nao foi possivel mover ${INSTALL_DIR} para ${BACKUP_ANTIGO}" "Instalacao do codigo"
+  MOVEU_ANTIGO=1
   echo "  ATENCAO: ${INSTALL_DIR} ja existia e foi MOVIDO (nao apagado) para:"
   echo "           ${BACKUP_ANTIGO}"
 fi
 if [ ! -d hotspot_temp/hotspot ] || ! mv hotspot_temp/hotspot "$INSTALL_DIR"; then
-  if [ -n "$BACKUP_ANTIGO" ] && [ ! -e "$INSTALL_DIR" ]; then
+  if [ "$MOVEU_ANTIGO" = "1" ] && [ -n "$BACKUP_ANTIGO" ] && [ ! -e "$INSTALL_DIR" ]; then
     mv "$BACKUP_ANTIGO" "$INSTALL_DIR" && echo "  Instalacao anterior restaurada em ${INSTALL_DIR}"
   fi
   error_exit "nao foi possivel instalar o codigo novo em ${INSTALL_DIR} (hotspot_temp/hotspot)" "Instalacao do codigo"
@@ -419,6 +476,7 @@ if [ -n "$BACKUP_ANTIGO" ]; then
   fi
 fi
 echo "  Instalado em /var/www/hotspot"
+rm -rf "${SCRIPT_DIR}/hotspot_temp" # restos da extracao (podem ter configuracao com senha)
 
 # ============================================================
 # 10. BANCO DE DADOS MYSQL
@@ -464,13 +522,17 @@ if ! [[ "$N_TABELAS" =~ ^[0-9]+$ ]]; then
 fi
 if [ "$N_TABELAS" -gt 0 ]; then
   BANCO_EXISTENTE=1
-  DUMP_ANTES="/root/hotspot-db-antes-reinstalacao-$(date +%Y%m%d-%H%M%S).sql.gz"
-  echo "  Banco 'hotspot' ja tem ${N_TABELAS} tabela(s): fazendo dump completo em ${DUMP_ANTES}..."
-  if ! ( umask 077; set -o pipefail; mysqldump --defaults-extra-file="$MYSQL_ROOT_CNF" --single-transaction --quick --routines --triggers hotspot | gzip > "$DUMP_ANTES" ); then
-    rm -f "$DUMP_ANTES"
-    error_exit "o dump do banco existente falhou; nada foi alterado no banco. O codigo antigo esta em ${BACKUP_ANTIGO:-${INSTALL_DIR}}" "Backup do banco"
+  if [ -n "$DUMP_ANTES" ] && [ -s "$DUMP_ANTES" ]; then
+    echo "  Banco 'hotspot' ja tem ${N_TABELAS} tabela(s); dump feito antes da troca do codigo: ${DUMP_ANTES}"
+  else
+    DUMP_ANTES="/root/hotspot-db-antes-reinstalacao-$(date +%Y%m%d-%H%M%S).sql.gz"
+    echo "  Banco 'hotspot' ja tem ${N_TABELAS} tabela(s): fazendo dump completo em ${DUMP_ANTES}..."
+    if ! ( umask 077; set -o pipefail; mysqldump --defaults-extra-file="$MYSQL_ROOT_CNF" --single-transaction --quick --routines --triggers hotspot | gzip > "$DUMP_ANTES" ); then
+      rm -f "$DUMP_ANTES"
+      error_exit "o dump do banco existente falhou; nada foi alterado no banco. O codigo antigo esta em ${BACKUP_ANTIGO:-${INSTALL_DIR}}" "Backup do banco"
+    fi
+    chmod 600 "$DUMP_ANTES"
   fi
-  chmod 600 "$DUMP_ANTES"
   echo "  Dump salvo (o schema NAO sera reimportado; as migrations atualizam o banco)"
 fi
 
@@ -558,11 +620,27 @@ echo "  Criando diretorio de uploads de campanhas..."
 mkdir -p /var/www/hotspot/backend/uploads/campanhas
 
 echo "  Rodando migrations incrementais (001..N)..."
+MIG_LOG="/var/log/hotspot-migrations-$(date +%Y%m%d-%H%M%S).log"
+( umask 077; : > "$MIG_LOG" )
+chmod 600 "$MIG_LOG" 2>/dev/null || true
+MIG_FALHAS=""
 for migration in $(ls migrations/[0-9][0-9][0-9]_*.js 2>/dev/null | sort); do
   nome=$(basename "$migration")
   echo "    -> $nome"
-  node "$migration" 2>&1 | tail -1 || true
+  echo "=== $nome ===" >> "$MIG_LOG"
+  node "$migration" >> "$MIG_LOG" 2>&1
+  mig_rc=$?
+  if [ "$mig_rc" -ne 0 ]; then
+    MIG_FALHAS="${MIG_FALHAS} ${nome}"
+    echo "       saiu com erro (codigo ${mig_rc}), detalhes no log"
+  fi
 done
+if [ -n "$MIG_FALHAS" ]; then
+  echo "  AVISO: migrations que sairam com erro:${MIG_FALHAS}"
+  echo "         (001 e 007 falham/duplicam por motivo conhecido; confira os demais). Log completo: ${MIG_LOG}"
+else
+  echo "  Migrations concluidas sem erro (log: ${MIG_LOG})"
+fi
 
 # Senha do super admin: aleatoria (o seed traz admin123, publico). Falhou = mantem o seed e avisa.
 if [ "$BANCO_EXISTENTE" = "1" ]; then
@@ -715,7 +793,9 @@ if [ "$DOCKER_OK" = true ] && [ -d "/var/www/hotspot/infra/wireguard" ]; then
 
   # Limpar configs do servidor anterior SO em instalacao nova: na reinstalacao os peers e as
   # chaves do servidor (.wg-easy) foram restaurados e apaga-los desconectaria todos os roteadores.
-  if [ "$WG_RESTAURADO" != "1" ]; then
+  # Havendo fonte de restauracao (${BACKUP_ANTIGO}/infra/wireguard/.wg-easy) NUNCA apaga: mesmo que a
+  # copia tenha falhado, as chaves continuam na fonte e uma nova VPN deixaria os roteadores sem acesso.
+  if [ "$WG_RESTAURADO" != "1" ] && { [ -z "$BACKUP_ANTIGO" ] || [ ! -d "${BACKUP_ANTIGO}/infra/wireguard/.wg-easy" ]; }; then
     rm -rf /var/www/hotspot/infra/wireguard/.wg-easy
   fi
 

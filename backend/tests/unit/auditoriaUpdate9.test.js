@@ -32,21 +32,24 @@ function internal(db) {
   return carregar('src/controllers/systemBackupController.internal.js', { db: db || criarDb(() => [{ insertId: 7 }]) });
 }
 
-test('envFrontend forca NODE_ENV=development (devDependencies do vite) sem mexer no process.env', () => {
-  const { envFrontend } = internal();
+test('envFrontend (npm install) usa development; envBuildFrontend (build) usa production', () => {
+  const { envFrontend, envBuildFrontend } = internal();
   const antes = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';
   try {
     assert.equal(envFrontend().NODE_ENV, 'development');
+    assert.equal(envBuildFrontend().NODE_ENV, 'production');
     assert.equal(process.env.NODE_ENV, 'production');
   } finally { if (antes === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = antes; }
 });
 
-test('npm install/build do frontend usam envFrontend; npm install do backend continua em producao', () => {
+test('npm install do frontend usa envFrontend, o build usa envBuildFrontend; backend em producao', () => {
   const upd = fs.readFileSync(path.join(CTRL, 'systemUpdateController.js'), 'utf8');
   const bak = fs.readFileSync(path.join(CTRL, 'systemBackupController.js'), 'utf8');
-  assert.equal((upd.match(/env: envFrontend\(\)/g) || []).length, 2);
-  assert.equal((bak.match(/env: envFrontend\(\)/g) || []).length, 1);
+  assert.equal((upd.match(/env: envFrontend\(\)/g) || []).length, 1);
+  assert.equal((upd.match(/env: envBuildFrontend\(\)/g) || []).length, 1);
+  assert.equal((bak.match(/env: envBuildFrontend\(\)/g) || []).length, 1);
+  assert.ok(!/env: envFrontend\(\)/.test(bak));
   const trecho = upd.slice(upd.indexOf('"install", "--production"'), upd.indexOf('npm_backend", "ok"'));
   assert.ok(!/envFrontend/.test(trecho));
   assert.ok(!/pm2", \["restart", "all"\]/.test(upd) && !/pm2", \["restart", "all"\]/.test(bak));
@@ -107,7 +110,7 @@ test('retencao: mantem os N mais recentes, nunca o novo, nunca fora da pasta de 
   const rows = [];
   for (let i = 12; i >= 1; i--) rows.push({ id: i, db_dump_path: `${BACKUPS}/b${i}/database.sql` });
   rows[11] = { id: 1, db_dump_path: '/etc/passwd-dir/database.sql' }; // fora da pasta
-  const db = criarDb((sql) => (/SELECT id, db_dump_path/.test(sql) ? [rows] : [{}]));
+  const db = criarDb((sql) => (/SELECT id, (tipo, )?db_dump_path/.test(sql) ? [rows] : [{}]));
   const removidos = [];
   const orig = fs.rmSync;
   fs.rmSync = (p) => { removidos.push(p); };
@@ -156,7 +159,7 @@ test('install.sh: dump antes de reinstalar, VPN preservada, sem rm incondicional
   assert.match(sh, /BANCO_EXISTENTE/);
   assert.match(sh, /mysqldump .*--single-transaction --quick/);
   assert.match(sh, /"\$BANCO_EXISTENTE" = "0" \] && \[ -f "\/var\/www\/hotspot\/backend\/jobs\/estrutura\.sql"/);
-  assert.match(sh, /if \[ "\$WG_RESTAURADO" != "1" \]; then\s+rm -rf \/var\/www\/hotspot\/infra\/wireguard\/\.wg-easy/);
+  assert.match(sh, /if \[ "\$WG_RESTAURADO" != "1" \][^\n]*; then\s+rm -rf \/var\/www\/hotspot\/infra\/wireguard\/\.wg-easy/);
   assert.ok(!/-d "\{"password/.test(sh) && !/-d "\{\\"password/.test(sh));
   assert.match(sh, /-d @-/);
   assert.match(sh, /umask 077\nMODE_LABEL/);

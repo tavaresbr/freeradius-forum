@@ -6,7 +6,7 @@ const { idSeguro, resolverArquivoUpdate } = require("../utils/caminhoSeguro");
 const path = require("path");
 const fs = require("fs");
 const axios = require("axios");
-const { criarBackupInterno, executar, tomarTrava, liberarTrava, liberarTravaApos, envFrontend, reiniciarApp } = require("./systemBackupController.internal");
+const { criarBackupInterno, executar, tomarTrava, liberarTrava, liberarTravaApos, envFrontend, envBuildFrontend, reiniciarApp } = require("./systemBackupController.internal");
 const { conferirAssinatura, urlServidorSegura } = require("../utils/assinaturaUpdate");
 
 const PROJECT_ROOT = "/var/www/hotspot";
@@ -109,7 +109,7 @@ async function verificarAtualizacoes(req, res) {
     const response = await axios.post(
       `${updateServerUrl}/api/updates/check`,
       { email, last_update_id },
-      { timeout: 30000 }
+      { timeout: 30000, maxRedirects: 0 }
     );
 
     res.json(response.data);
@@ -188,7 +188,7 @@ async function aplicarAtualizacaoInterno(req, res) {
     const downloadResponse = await axios.post(
       `${updateServerUrl}/api/updates/download/${update_id}`,
       { email },
-      { timeout: 60000 }
+      { timeout: 60000, maxRedirects: 0 }
     );
 
     const packageData = downloadResponse.data || {};
@@ -216,6 +216,13 @@ async function aplicarAtualizacaoInterno(req, res) {
     let backendPackageChanged = false;
     let frontendPackageChanged = false;
     let freeradiusChanged = false;
+    // Copia dos arquivos do FreeRADIUS antes de sobrescrever (null = nao existia), para rollback
+    const copiasFreeradius = new Map();
+    const guardarCopia = (fp) => {
+      if (copiasFreeradius.has(fp)) return;
+      try { copiasFreeradius.set(fp, fs.existsSync(fp) ? fs.readFileSync(fp) : null); }
+      catch { copiasFreeradius.set(fp, null); }
+    };
     let filesOk = 0;
     const EXTERNAL_PREFIX = "external:";
 
@@ -224,6 +231,8 @@ async function aplicarAtualizacaoInterno(req, res) {
       // (ex: /etc/freeradius/3.0/dictionary). Demais paths vao relativos ao PROJECT_ROOT.
       // Destino validado: dentro do projeto ou em /etc/freeradius/3.0/ (nunca .env, certificados, "..").
       const { filePath, isExternal } = resolverArquivoUpdate(PROJECT_ROOT, file.path);
+
+      if (isExternal && filePath.startsWith("/etc/freeradius/")) guardarCopia(filePath);
 
       try {
         if (file.action === "delete") {
@@ -270,8 +279,34 @@ async function aplicarAtualizacaoInterno(req, res) {
     }
     await logApply(update_id, "arquivos", "ok", `${filesOk}/${files.length} arquivos aplicados`);
 
-    // --- Restart FreeRADIUS se algum arquivo em /etc/freeradius/ foi tocado ---
+    // --- Valida a config do FreeRADIUS (freeradius -XC) e so entao reinicia ---
     if (freeradiusChanged) {
+      try {
+        await executar("freeradius", ["-XC"], { timeout: 60000 });
+        await logApply(update_id, "freeradius", "ok", "freeradius -XC validou a configuracao");
+      } catch (cfgErr) {
+        if (cfgErr && cfgErr.code === "ENOENT") {
+          await logApply(update_id, "freeradius", "aviso", "Binario freeradius nao encontrado; configuracao nao validada, seguindo");
+        } else {
+          for (const [fp, antes] of copiasFreeradius) {
+            try {
+              if (antes === null) fs.rmSync(fp, { force: true });
+              else {
+                fs.writeFileSync(fp, antes);
+                try {
+                  await executar("chown", ["freerad:freerad", fp], { timeout: 30000 });
+                  await executar("chmod", ["640", fp], { timeout: 30000 });
+                } catch {}
+              }
+            } catch (rbErr) {
+              await logApply(update_id, "freeradius", "erro", `rollback de ${fp} falhou: ${rbErr.message}`);
+            }
+          }
+          await logApply(update_id, "freeradius", "erro",
+            `freeradius -XC recusou a configuracao; arquivos anteriores restaurados: ${String(cfgErr.message).slice(0, 300)}`);
+          throw new Error("Configuração do FreeRADIUS inválida. Os arquivos anteriores foram restaurados e a atualização foi interrompida.");
+        }
+      }
       await logApply(update_id, "freeradius", "info", "Configs do FreeRADIUS alteradas, reiniciando daemon");
       try {
         await executar("systemctl", ["restart", "freeradius"], { timeout: 120000 });
@@ -334,7 +369,7 @@ async function aplicarAtualizacaoInterno(req, res) {
       try {
         await executar("npm", ["run", "build"], {
           cwd: path.join(PROJECT_ROOT, "frontend"),
-          env: envFrontend(),
+          env: envBuildFrontend(),
           timeout: TIMEOUT_BUILD,
         });
         await logApply(update_id, "build", "ok", "Build concluido");
