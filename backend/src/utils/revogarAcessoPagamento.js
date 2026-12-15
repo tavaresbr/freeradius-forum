@@ -7,7 +7,7 @@
  */
 const db = require("../../db");
 const { verificarSaldoRadius } = require("./leadUtils");
-const { nomesPossiveis } = require("./usernameRadius");
+const { nomesPossiveis, resolverUsername } = require("./usernameRadius");
 
 const soDigitos = (v) => String(v || "").replace(/\D/g, "");
 
@@ -42,13 +42,54 @@ async function algumComSaldo(p) {
   return false;
 }
 
-/** Devolve `true` se o acesso foi removido, `false` se foi poupado (outro pagamento aprovado vigente do mesmo cliente). */
-async function removerAcessoSeSemOutroPagamento(p, removerPorMac, { verificarSaldo = false } = {}) {
+/** Username real (mesma regra do liberarUsuario: CPF ou MAC, prefixado por empresa; antigo so se for dela). */
+async function usernameDoPagamento(p) {
+  const cpf = soDigitos(p.cpf);
+  return resolverUsername(p.empresa_id, cpf || p.mac);
+}
+
+/**
+ * Remove SO o acesso do username derivado do pagamento (nunca o de outros CPFs do mesmo aparelho).
+ * Devolve `true` se removeu, `false` se poupou (outro pagamento aprovado vigente, ou sem dados).
+ * O 2o parametro (remocao por MAC) e' ignorado e mantido so por compatibilidade de chamada.
+ */
+async function removerAcessoSeSemOutroPagamento(p, _removerPorMac, { verificarSaldo = false } = {}) {
   if (!p || !p.mac || !p.empresa_id) return false;
   if (await temOutroVigente(p)) return false;
-  if (verificarSaldo && (await algumComSaldo(p))) return false;
-  await removerPorMac(p.mac, true, p.empresa_id);
+  let username;
+  try {
+    username = await usernameDoPagamento(p);
+  } catch (err) {
+    console.warn("[revogarAcesso] username invalido, nada removido:", err.message);
+    return false;
+  }
+  if (!username) return false;
+  if (verificarSaldo) {
+    const saldo = await verificarSaldoRadius(username);
+    if (saldo && saldo.existe && saldo.temSaldo) return false;
+  }
+
+  // Acha a sessao ANTES de apagar radius_users (a busca usa-o para resolver a empresa em Omada/UniFi).
+  let sessao = null;
+  try {
+    sessao = await require("./sessaoAtiva").buscarSessaoAtiva(username, p.empresa_id);
+  } catch (err) {
+    console.warn("[revogarAcesso] busca da sessao falhou:", err.message);
+  }
+
+  await db.query("DELETE FROM radcheck WHERE username = ?", [username]);
+  await db.query("DELETE FROM radreply WHERE username = ?", [username]);
+  await db.query("DELETE FROM radusergroup WHERE username = ?", [username]);
+  await db.query("DELETE FROM radius_users WHERE username = ? AND empresa_id = ?", [username, p.empresa_id]);
+
+  if (sessao) {
+    try {
+      await require("./sessaoAtiva").desconectarSessao({ sessao, username, empresaId: p.empresa_id });
+    } catch (err) {
+      console.warn("[revogarAcesso] desconexao falhou (acesso ja revogado):", err.message);
+    }
+  }
   return true;
 }
 
-module.exports = { removerAcessoSeSemOutroPagamento, temOutroVigente, algumComSaldo };
+module.exports = { removerAcessoSeSemOutroPagamento, temOutroVigente, algumComSaldo, usernameDoPagamento };

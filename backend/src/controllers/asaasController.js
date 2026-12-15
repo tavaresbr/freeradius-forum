@@ -2,7 +2,7 @@ const db = require("../../db");
 const crypto = require("crypto");
 const asaas = require("../utils/asaasClient");
 const { baseUrlPublica } = require("../utils/baseUrl");
-const { confirmarPagamentoAsaas } = require("../services/asaasPagamento");
+const { confirmarPagamentoAsaas, estornarPagamentoAsaas } = require("../services/asaasPagamento");
 
 const iguais = (a, b) => {
   const x = Buffer.from(String(a || ""));
@@ -24,7 +24,8 @@ exports.webhook = async (req, res) => {
 
     const evento = req.body?.event;
     const asaasId = req.body?.payment?.id;
-    if (!["PAYMENT_CONFIRMED", "PAYMENT_RECEIVED"].includes(evento) || typeof asaasId !== "string") {
+    const ESTORNOS = ["PAYMENT_REFUNDED", "PAYMENT_CHARGEBACK_REQUESTED", "PAYMENT_CHARGEBACK_DISPUTE"];
+    if (!["PAYMENT_CONFIRMED", "PAYMENT_RECEIVED", ...ESTORNOS].includes(evento) || typeof asaasId !== "string") {
       return res.sendStatus(200);
     }
 
@@ -36,7 +37,7 @@ exports.webhook = async (req, res) => {
       console.log(`[webhook Asaas] cobranca desconhecida (empresa=${dono.empresaId}), ignorando`);
       return res.sendStatus(200);
     }
-    const r = await confirmarPagamentoAsaas(pag.id);
+    const r = ESTORNOS.includes(evento) ? await estornarPagamentoAsaas(pag.id) : await confirmarPagamentoAsaas(pag.id);
     console.log(`[webhook Asaas] pag=${pag.id} empresa=${dono.empresaId} evento=${evento} => ${r}`);
     res.sendStatus(200);
   } catch (err) {

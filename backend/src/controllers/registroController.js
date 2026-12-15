@@ -39,7 +39,8 @@ exports.registrarEmpresa = async (req, res) => {
       [email]
     );
     if (existingAdmin) {
-      return res.status(400).json({ message: "Email já cadastrado" });
+      // Mensagem generica: nao confirma se o e-mail existe (rota publica)
+      return res.status(400).json({ message: "Não foi possível concluir o cadastro com estes dados. Se você já tem conta, faça login." });
     }
 
     // Gerar slug único

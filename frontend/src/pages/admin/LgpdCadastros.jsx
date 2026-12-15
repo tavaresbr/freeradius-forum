@@ -134,7 +134,8 @@ export default function LgpdCadastros({ embutido = false }) {
 
   const maskCPF = (cpf) => {
     if (!cpf) return "---";
-    return cpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.***.***-$2");
+    if (String(cpf).includes("*")) return cpf; // o servidor ja mascara para quem nao e Administrador
+    return String(cpf).replace(/\D/g, "").replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.***.***-$4");
   };
 
   const formatDate = (date) => {

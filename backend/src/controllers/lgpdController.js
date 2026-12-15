@@ -315,6 +315,10 @@ exports.montarFiltrosLgpd = montarFiltrosLgpd;
 
 exports.getAllLgpd = async (req, res) => {
   try {
+    // Quem nao e Administrador recebe o CPF mascarado (nao extrai a base por paginacao)
+    const { mascararCpf, veDadosCompletos } = require("../utils/mascaraDados");
+    const completo = await veDadosCompletos(req);
+    const saida = (rows) => (completo ? rows : rows.map((r) => (r.cpf == null ? r : { ...r, cpf: mascararCpf(r.cpf) })));
     const temEq = await temColuna("leads", "mikrotik_id");
     let { where, params } = montarFiltrosLgpd(req.query, req.empresa_id, { comEquipamento: temEq });
     // Busca por texto no servidor (a tela nao recebe mais a base inteira).
@@ -339,12 +343,12 @@ exports.getAllLgpd = async (req, res) => {
     const limit = Math.min(parseInt(req.query.limit, 10) || 0, 200);
     if (limit <= 0) {
       const [rows] = await db.query(`${base} LIMIT 500`, params);
-      return res.json(rows);
+      return res.json(saida(rows));
     }
     const pagina = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const [itens] = await db.query(`${base} LIMIT ? OFFSET ?`, [...params, limit, (pagina - 1) * limit]);
     const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM leads l WHERE ${where}`, params);
-    res.json({ itens, total: Number(total), pagina, limite: limit });
+    res.json({ itens: saida(itens), total: Number(total), pagina, limite: limit });
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ message: err.message });
     console.error("Erro ao buscar cadastros LGPD:", err);

@@ -375,7 +375,7 @@ async function garantirWebhook(empresaId) {
  * @param {{tipo?: string, texto?: string, midia?: {buffer: Buffer, mime: string, ext: string, nome: string|null}, citada?: {waId: string, fromMe: boolean, texto?: string}, automatica?: boolean, especial?: {endpoint: string, corpo: object}}} conteudo
  * `especial` = envio por outro endpoint da Evolution (sendLocation, sendContact); `texto` e' o que fica gravado.
  */
-async function enviarMensagem(empresaId, adminId, conversa, { tipo = "texto", texto = "", midia = null, citada = null, especial = null, automatica = false } = {}) {
+async function enviarMensagem(empresaId, adminId, conversa, { tipo = "texto", texto = "", midia = null, citada = null, especial = null, automatica = false, ia = false } = {}) {
   // Chat do painel (balao de suporte): a resposta fica so dentro do sistema, nada vai a Evolution.
   if (require("../utils/suporte").ehChatPainel(conversa.jid)) {
     if (midia || especial || tipo !== "texto") throw Object.assign(new Error("O chat do painel aceita só texto."), { status: 400 });
@@ -413,6 +413,8 @@ async function enviarMensagem(empresaId, adminId, conversa, { tipo = "texto", te
   if (automatica && await temColuna("whatsapp_mensagens", "automatica")) {
     await db.query("UPDATE whatsapp_mensagens SET automatica = 1 WHERE id = ? AND empresa_id = ?", [id, empresaId]);
   }
+  const marcarIa = !!ia && await temColuna("whatsapp_mensagens", "ia");
+  if (marcarIa) await db.query("UPDATE whatsapp_mensagens SET ia = 1 WHERE id = ? AND empresa_id = ?", [id, empresaId]);
   const numero = conversa.telefone ? wpp.formatarNumeroComNonoDigito(conversa.telefone) : conversa.jid;
   const headers = { apikey: evo.apiKey, "Content-Type": "application/json" };
   try {
@@ -444,8 +446,23 @@ async function enviarMensagem(empresaId, adminId, conversa, { tipo = "texto", te
         await db.query("UPDATE whatsapp_mensagens SET wa_id = ?, status = 'enviada' WHERE id = ? AND empresa_id = ?", [String(waId).slice(0, 120), id, empresaId]);
       } catch (err) {
         if (err.code !== "ER_DUP_ENTRY") throw err;
+        // O eco fromMe do webhook chegou antes e gravou a linha real (automatica=0, sem autor). Passa as marcas da
+        // linha temporaria para ela (por empresa + wa_id) antes de apagar a tmp.
+        const realId = String(waId).slice(0, 120);
+        const sets = [];
+        const vals = [];
+        if (adminId) { sets.push("admin_id = COALESCE(admin_id, ?)"); vals.push(adminId); }
+        if (automatica && await temColuna("whatsapp_mensagens", "automatica")) sets.push("automatica = 1");
+        if (marcarIa) sets.push("ia = 1");
+        if (citada?.waId && await temColuna("whatsapp_mensagens", "resposta_a_wa_id")) {
+          sets.push("resposta_a_wa_id = COALESCE(resposta_a_wa_id, ?)", "resposta_previa = COALESCE(resposta_previa, ?)");
+          vals.push(String(citada.waId).slice(0, 120), String(citada.texto || "").replace(/\s+/g, " ").slice(0, 200) || null);
+        }
+        if (sets.length) {
+          await db.query(`UPDATE whatsapp_mensagens SET ${sets.join(", ")} WHERE empresa_id = ? AND wa_id = ?`, [...vals, empresaId, realId]).catch(() => {});
+        }
         await db.query("DELETE FROM whatsapp_mensagens WHERE id = ? AND empresa_id = ?", [id, empresaId]);
-        return { id: null, duplicada: true };
+        return { id: null, duplicada: true, wa_id: realId };
       }
     } else {
       await db.query("UPDATE whatsapp_mensagens SET status = 'enviada' WHERE id = ? AND empresa_id = ?", [id, empresaId]);

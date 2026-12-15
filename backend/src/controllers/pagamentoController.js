@@ -960,6 +960,11 @@ exports.notificacaoWebhook = async (req, res) => {
       console.log("[webhook MP] sem data.id, retornando 400");
       return res.sendStatus(400);
     }
+    // id vai direto na URL da API do MP: so numerico (senao ignora, 200 para nao reenviar)
+    if (!/^\d{1,20}$/.test(String(mpPagamentoId))) {
+      console.warn("[webhook MP] data.id nao numerico, ignorando");
+      return res.sendStatus(200);
+    }
 
     // Tentar descobrir a empresa pelo pagamento existente.
     // Tambem guardamos o status ANTERIOR pra detectar webhook duplicado:
@@ -1098,7 +1103,7 @@ exports.notificacaoWebhook = async (req, res) => {
             "SELECT id, mac, empresa_id, cpf FROM pagamentos WHERE id = ? AND empresa_id = ?",
             [existente[0].id, existente[0].empresa_id]
           );
-          const removido = await removerAcessoSeSemOutroPagamento(reg, liberarModulo.removerUsuarioPorMac);
+          const removido = await removerAcessoSeSemOutroPagamento(reg);
           console.warn(`[webhook MP] estorno do pagamento ${existente[0].id}: acesso ${removido ? "removido" : "mantido (outro pagamento vigente ou sem MAC)"}`);
         }
       } catch (estornoErr) {

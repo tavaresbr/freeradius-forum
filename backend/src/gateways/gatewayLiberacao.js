@@ -159,8 +159,12 @@ async function carregarContextoPortal(mikrotikId, mac) {
     );
     if (!row) {
       [[row]] = await db.query(
-        "SELECT contexto FROM portal_contexts WHERE mac = ? ORDER BY atualizado_em DESC LIMIT 1",
-        [macKey]
+        // so contextos de equipamentos da MESMA empresa do equipamento informado (sem equipamento valido, nada)
+        `SELECT pc.contexto FROM portal_contexts pc
+           JOIN mikrotiks mk ON mk.id = pc.mikrotik_id
+           JOIN mikrotiks me ON me.id = ? AND me.empresa_id = mk.empresa_id
+          WHERE pc.mac = ? ORDER BY pc.atualizado_em DESC LIMIT 1`,
+        [mikrotikId || 0, macKey]
       );
     }
     if (!row?.contexto) return null;

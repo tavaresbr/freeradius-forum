@@ -113,8 +113,12 @@ function liberarTravaApos(nome, ms = TRAVA_EXPIRA_MS) {
 
 // Variaveis de ambiente do FRONTEND: o PM2 roda com NODE_ENV=production e `npm install` assim
 // REMOVE as devDependencies (vite/tailwind), quebrando o build.
+// So o `npm install` usa isto; o build roda com envBuildFrontend (production).
 function envFrontend() {
   return { ...process.env, NODE_ENV: "development" };
+}
+function envBuildFrontend() {
+  return { ...process.env, NODE_ENV: "production" };
 }
 
 // So o app do hotspot (nunca `pm2 restart all`, que derruba outros apps do servidor).
@@ -148,8 +152,11 @@ function backupsParaManter() {
  */
 async function aplicarRetencao(idNovo) {
   const manter = backupsParaManter();
-  const [rows] = await db.execute("SELECT id, db_dump_path FROM system_backups ORDER BY id DESC");
-  if (!Array.isArray(rows)) return 0;
+  const [todos] = await db.execute("SELECT id, tipo, db_dump_path FROM system_backups ORDER BY id DESC");
+  if (!Array.isArray(todos)) return 0;
+  // Backup manual (tipo ou pasta "manual-...") nunca entra na contagem nem e apagado.
+  const ehManual = (b) => b.tipo === "manual" || path.basename(path.dirname(String(b.db_dump_path || ""))).startsWith("manual-");
+  const rows = todos.filter((b) => !ehManual(b));
   const raiz = path.resolve(BACKUPS_DIR) + path.sep;
   let removidos = 0;
   for (const b of rows.slice(manter)) {
@@ -266,4 +273,4 @@ async function criarBackupInterno(updateId, tipo) {
   };
 }
 
-module.exports = { criarBackupInterno, executar, tomarTrava, liberarTrava, travaEmAndamento, liberarTravaApos, envFrontend, nomeAppPm2, reiniciarApp, aplicarRetencao, backupsParaManter, TRAVA_EXPIRA_MS, BACKUPS_DIR, PROJECT_ROOT };
+module.exports = { criarBackupInterno, executar, tomarTrava, liberarTrava, travaEmAndamento, liberarTravaApos, envFrontend, envBuildFrontend, nomeAppPm2, reiniciarApp, aplicarRetencao, backupsParaManter, TRAVA_EXPIRA_MS, BACKUPS_DIR, PROJECT_ROOT };

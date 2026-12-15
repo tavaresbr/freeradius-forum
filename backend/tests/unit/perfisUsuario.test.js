@@ -19,6 +19,7 @@ const fakeDb = {
     if (/^DELETE FROM admin_grupos WHERE admin_id = \? AND grupo_id = \?/.test(sql)) { S.ag = S.ag.filter((x) => !(x.admin_id === p[0] && x.grupo_id === p[1])); return [{ affectedRows: 1 }]; }
     if (/^INSERT IGNORE INTO admin_grupos/.test(sql)) { if (!S.ag.some((x) => x.admin_id === p[0] && x.grupo_id === p[1])) S.ag.push({ admin_id: p[0], grupo_id: p[1] }); return [{ affectedRows: 1 }]; }
     if (/^SELECT COUNT\(\*\) AS total FROM admins WHERE empresa_id = \? AND role <> 'super_admin'/.test(sql)) return [[{ total: S.admins.filter((a) => a.empresa_id === p[0] && a.role !== 'super_admin').length }]];
+    if (/^SELECT id FROM admins WHERE email = \?/.test(sql)) return [S.admins.filter((a) => a.email === p[0])];
     if (/^INSERT INTO admins/.test(sql)) { const id = ++S.seq.a; S.admins.push({ id, empresa_id: p[0], email: p[1], password: p[2], nome: p[3], role: p[4] }); return [{ insertId: id }]; }
     if (/^INSERT INTO admin_empresas/.test(sql)) { S.ae.push({ admin_id: p[0], empresa_id: p[1], role: p[2] !== undefined ? p[2] : (sql.includes("'owner'") ? 'owner' : undefined) }); return [{ affectedRows: 1 }]; }
     if (/^SELECT id, email, nome, role, empresa_id FROM admins WHERE id = \?/.test(sql)) return [[S.admins.find((a) => a.id === Number(p[0]))]];

@@ -236,6 +236,10 @@ exports.whatsappTeste = async (req, res) => {
     else if (telDigits.length === 12 || telDigits.length === 13) telComDDI = telDigits;
     else return res.status(400).json({ message: "Telefone invalido (tamanho inesperado)" });
 
+    if (await require("../utils/naoPerturbe").estaBloqueado(req.empresa_id, telComDDI)) {
+      return res.status(409).json({ message: "Este número está na lista de não perturbe." });
+    }
+
     const { enviarMensagemDireta } = require("./whatsappController");
     try {
       await enviarMensagemDireta(telComDDI, mensagem, req.empresa_id);

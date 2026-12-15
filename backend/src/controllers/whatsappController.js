@@ -92,6 +92,12 @@ async function enviarMensagem(req, res) {
     return res.status(400).json({ error: "Telefone e mensagem sao obrigatorios." });
   }
 
+  // Quem pediu para nao ser perturbado nao recebe nem envio manual por esta rota
+  const naoPerturbe = require("../utils/naoPerturbe");
+  if (await naoPerturbe.estaBloqueado(req.empresa_id, telefone)) {
+    return res.status(409).json({ error: "Este número está na lista de não perturbe." });
+  }
+
   const evo = await getEvolutionConfig(req.empresa_id);
   const numeroFormatado = formatarNumeroComNonoDigito(telefone);
 
@@ -99,7 +105,7 @@ async function enviarMensagem(req, res) {
     const resposta = await axios.post(
       `${evo.apiUrl}/message/sendText/${evo.instanceName}`,
       { number: numeroFormatado, text: mensagem },
-      { headers: evoHeaders(evo.apiKey) }
+      { headers: evoHeaders(evo.apiKey), timeout: 20000 }
     );
     return res.json({ sucesso: true, data: resposta.data });
   } catch (err) {
@@ -118,7 +124,7 @@ async function enviarMensagemDireta(telefone, mensagem, empresaId, numeroId = 0)
   const resposta = await axios.post(
     `${evo.apiUrl}/message/sendText/${evo.instanceName}`,
     { number: numeroFormatado, text: mensagem },
-    { headers: evoHeaders(evo.apiKey) }
+    { headers: evoHeaders(evo.apiKey), timeout: 20000 }
   );
   return resposta.data;
 }
@@ -160,7 +166,7 @@ async function getInstanceStatus(req, res) {
 
     const instResp = await axios.get(
       `${evo.apiUrl}/instance/fetchInstances`,
-      { headers: evoHeaders(evo.apiKey) }
+      { headers: evoHeaders(evo.apiKey), timeout: 20000 }
     );
 
     const instance = instResp.data.find(i => i.name === evo.instanceName);
@@ -172,7 +178,7 @@ async function getInstanceStatus(req, res) {
     try {
       const stateResp = await axios.get(
         `${evo.apiUrl}/instance/connectionState/${evo.instanceName}`,
-        { headers: evoHeaders(evo.apiKey) }
+        { headers: evoHeaders(evo.apiKey), timeout: 20000 }
       );
       state = stateResp.data?.instance?.state || state;
     } catch (e) { /* usa status do fetchInstances */ }
@@ -201,7 +207,7 @@ async function createInstance(req, res) {
 
     const instResp = await axios.get(
       `${evo.apiUrl}/instance/fetchInstances`,
-      { headers: evoHeaders(evo.apiKey) }
+      { headers: evoHeaders(evo.apiKey), timeout: 20000 }
     );
     const exists = instResp.data.find(i => i.name === evo.instanceName);
     if (exists) {
@@ -211,7 +217,7 @@ async function createInstance(req, res) {
     const resp = await axios.post(
       `${evo.apiUrl}/instance/create`,
       { instanceName: evo.instanceName, integration: "WHATSAPP-BAILEYS", qrcode: true },
-      { headers: evoHeaders(evo.apiKey) }
+      { headers: evoHeaders(evo.apiKey), timeout: 20000 }
     );
 
     // Salvar config da empresa se ainda nao existir
@@ -243,7 +249,7 @@ async function getQrCode(req, res) {
     const evo = await getEvolutionConfig(req.empresa_id);
     const resp = await axios.get(
       `${evo.apiUrl}/instance/connect/${evo.instanceName}`,
-      { headers: evoHeaders(evo.apiKey) }
+      { headers: evoHeaders(evo.apiKey), timeout: 20000 }
     );
     res.json(resp.data);
   } catch (err) {
@@ -257,7 +263,7 @@ async function deleteInstance(req, res) {
     const evo = await getEvolutionConfig(req.empresa_id);
     await axios.delete(
       `${evo.apiUrl}/instance/delete/${evo.instanceName}`,
-      { headers: evoHeaders(evo.apiKey) }
+      { headers: evoHeaders(evo.apiKey), timeout: 20000 }
     );
     // So os dados da CONEXAO saem; a mesma linha guarda webhook_token e todas as automacoes da empresa
     await db.query(
@@ -279,7 +285,7 @@ async function restartInstance(req, res) {
     await axios.post(
       `${evo.apiUrl}/instance/restart/${evo.instanceName}`,
       {},
-      { headers: evoHeaders(evo.apiKey) }
+      { headers: evoHeaders(evo.apiKey), timeout: 20000 }
     );
     res.json({ success: true, message: "Instancia reiniciada." });
   } catch (err) {
@@ -293,7 +299,7 @@ async function logoutInstance(req, res) {
     const evo = await getEvolutionConfig(req.empresa_id);
     await axios.delete(
       `${evo.apiUrl}/instance/logout/${evo.instanceName}`,
-      { headers: evoHeaders(evo.apiKey) }
+      { headers: evoHeaders(evo.apiKey), timeout: 20000 }
     );
     res.json({ success: true, message: "WhatsApp desconectado." });
   } catch (err) {

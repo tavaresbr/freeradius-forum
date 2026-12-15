@@ -14,6 +14,7 @@ const { mesclarComPadrao, comCupom } = require("../utils/renovacao");
 const { linkPlanosDoCliente } = require("../utils/linkPlanos");
 const { envioCertamenteFalhou, criarContadorTentativas } = require("../utils/erroEnvioWhatsapp");
 const { criarTrava } = require("../utils/travaJob");
+const { limparTextoVar } = require("../utils/textoMensagemSegura");
 
 const MAX_POR_RODADA = 5;
 const JANELA_DIAS = 2;
@@ -26,7 +27,7 @@ const tentativas = criarContadorTentativas();
 const trava = criarTrava("renovacao", 15 * 60 * 1000);
 const dormirPadrao = (ms) => new Promise((r) => setTimeout(r, ms));
 const intervalo = () => INTERVALO_MS[0] + Math.floor(Math.random() * (INTERVALO_MS[1] - INTERVALO_MS[0]));
-const primeiroNome = (n) => String(n || "").trim().split(/\s+/)[0] || "cliente";
+const primeiroNome = (n) => limparTextoVar(String(n || "").trim().split(/\s+/)[0], "cliente"); // sem URL/dominio (rele de link)
 
 async function empresasComRenovacao() {
   const [rows] = await db.query("SELECT empresa_id, config_json FROM empresa_configs WHERE config_type = 'whatsapp' AND config_json LIKE '%renovacao%'");
