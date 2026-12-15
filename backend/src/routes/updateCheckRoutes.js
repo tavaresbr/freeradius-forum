@@ -14,7 +14,7 @@ router.post('/check', async (req, res) => {
   const { email, chave, last_update_id } = req.body || {};
 
   if (typeof email !== 'string' || !email || typeof chave !== 'string' || !chave) {
-    return res.status(400).json({ authorized: false, message: 'email e chave sao obrigatorios' });
+    return res.status(400).json({ authorized: false, message: 'Falta o e-mail ou a chave de acesso deste servidor (UPDATE_ACCESS_KEY no .env).' });
   }
 
   try {
@@ -42,7 +42,7 @@ router.post('/download/:updateId', async (req, res) => {
   const { email, chave } = req.body || {};
 
   if (typeof email !== 'string' || !email || typeof chave !== 'string' || !chave) {
-    return res.status(400).json({ authorized: false, message: 'email e chave sao obrigatorios' });
+    return res.status(400).json({ authorized: false, message: 'Falta o e-mail ou a chave de acesso deste servidor (UPDATE_ACCESS_KEY no .env).' });
   }
   if (!ID_UPDATE_RE.test(String(updateId))) {
     return res.status(400).json({ message: 'ID de atualizacao invalido' });
