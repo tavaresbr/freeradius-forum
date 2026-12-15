@@ -108,7 +108,7 @@ async function verificarAtualizacoes(req, res) {
     // Call master server
     const response = await axios.post(
       `${updateServerUrl}/api/updates/check`,
-      { email, last_update_id },
+      { email, chave: process.env.UPDATE_ACCESS_KEY || undefined, last_update_id },
       { timeout: 30000, maxRedirects: 0 }
     );
 
@@ -187,7 +187,7 @@ async function aplicarAtualizacaoInterno(req, res) {
     await logApply(update_id, "download", "info", `Baixando pacote de ${updateServerUrl}`);
     const downloadResponse = await axios.post(
       `${updateServerUrl}/api/updates/download/${update_id}`,
-      { email },
+      { email, chave: process.env.UPDATE_ACCESS_KEY || undefined },
       { timeout: 60000, maxRedirects: 0 }
     );
 

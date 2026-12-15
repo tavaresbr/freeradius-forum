@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const db = require('../../db');
+const { temColuna } = require('../utils/schemaCache');
 
 const PROJECT_ROOT = path.resolve(__dirname, '../../..');
 
@@ -403,6 +404,28 @@ function flattenSchemaChangesToSql(schemaChanges) {
 
 // ─── ENDPOINTS ─────────────────────────────────────────────────────────────
 
+const MSG_TABELAS =
+  'Rode as migrations 010 e 014 no servidor (node migrations/010_update_publish.js e node migrations/014_schema_snapshots.js).';
+const ID_UPDATE_RE = /^\d{4}-\d{2}-\d{2}-\d{3}$/;
+const ACTIONS = new Set(['create', 'update', 'delete']);
+const LIMITES = { descricao: 500, changelog: 5000, arquivos: 5000, migrations: 50, sql: 200000 };
+
+// Uma publicacao/snapshot por vez (varre o disco e o schema inteiro).
+let ocupado = false;
+
+// Erro generico (nunca devolve err.message); tabela ausente = 503 com a instrucao.
+function falha(res, err, contexto, mensagem) {
+  console.error(`${contexto} error:`, err);
+  if (err && err.code === 'ER_NO_SUCH_TABLE') return res.status(503).json({ message: MSG_TABELAS });
+  return res.status(500).json({ message: mensagem });
+}
+
+function ehBinario(buf) {
+  const n = Math.min(buf.length, 8000);
+  for (let i = 0; i < n; i++) if (buf[i] === 0) return true;
+  return false;
+}
+
 // GET /api/update-publish
 const listarUpdates = async (req, res) => {
   try {
@@ -415,8 +438,7 @@ const listarUpdates = async (req, res) => {
     `);
     res.json(updates);
   } catch (err) {
-    console.error('listarUpdates error:', err);
-    res.status(500).json({ message: 'Erro ao listar updates: ' + err.message });
+    falha(res, err, 'listarUpdates', 'Erro ao listar atualizações.');
   }
 };
 
@@ -488,15 +510,14 @@ const detectarAlteracoes = async (req, res) => {
       schema_total: schemaTotal,
     });
   } catch (err) {
-    console.error('detectarAlteracoes error:', err);
-    res
-      .status(500)
-      .json({ message: 'Erro ao detectar alteracoes: ' + err.message });
+    falha(res, err, 'detectarAlteracoes', 'Erro ao detectar alterações.');
   }
 };
 
 // POST /api/update-publish/snapshot
 const tirarSnapshot = async (req, res) => {
+  if (ocupado) return res.status(409).json({ message: 'Outra publicação ou snapshot está em andamento. Aguarde.' });
+  ocupado = true;
   try {
     // Arquivos
     const currentFiles = scanFiles();
@@ -539,23 +560,103 @@ const tirarSnapshot = async (req, res) => {
       total_tables: schemaCount.c,
     });
   } catch (err) {
-    console.error('tirarSnapshot error:', err);
-    res
-      .status(500)
-      .json({ message: 'Erro ao tirar snapshot: ' + err.message });
+    falha(res, err, 'tirarSnapshot', 'Erro ao tirar snapshot.');
+  } finally {
+    ocupado = false;
   }
 };
 
-// POST /api/update-publish/create
-const criarUpdate = async (req, res) => {
-  const { descricao, changelog, files = [], migrations = [] } = req.body;
+// Valida o corpo de /create. Devolve { descricao, changelog, files, migrations } ou lanca { status, message }.
+function validarCorpo(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const bad = (message) => Object.assign(new Error(message), { status: 400 });
 
-  if (!descricao) {
-    return res.status(400).json({ message: 'descricao e obrigatoria' });
+  const descricao = typeof b.descricao === 'string' ? b.descricao.trim() : '';
+  if (descricao.length < 1 || descricao.length > LIMITES.descricao) throw bad('Descrição deve ter de 1 a 500 caracteres.');
+  let changelog = null;
+  if (b.changelog !== undefined && b.changelog !== null && b.changelog !== '') {
+    if (typeof b.changelog !== 'string' || b.changelog.length > LIMITES.changelog) throw bad('Changelog deve ter até 5000 caracteres.');
+    changelog = b.changelog;
   }
 
-  const conn = await db.getConnection();
+  const files = b.files === undefined ? [] : b.files;
+  if (!Array.isArray(files) || files.length > LIMITES.arquivos) throw bad('Lista de arquivos inválida (máximo 5000).');
+  const vistos = new Set();
+  const listaArquivos = [];
+  for (const f of files) {
+    if (!f || typeof f !== 'object' || typeof f.path !== 'string' || !f.path) throw bad('Arquivo invalido na lista.');
+    const action = f.action === undefined ? 'update' : f.action;
+    if (typeof action !== 'string' || !ACTIONS.has(action)) throw bad('Arquivo invalido na lista.');
+    if (vistos.has(f.path)) throw bad('Arquivo invalido na lista.');
+    vistos.add(f.path);
+    listaArquivos.push({ path: f.path, action });
+  }
+
+  const migs = b.migrations === undefined ? [] : b.migrations;
+  if (!Array.isArray(migs) || migs.length > LIMITES.migrations) throw bad('Lista de migrations inválida (máximo 50).');
+  const listaMigrations = [];
+  for (const m of migs) {
+    const sql = typeof m === 'string' ? m : m && typeof m === 'object' ? m.sql : undefined;
+    if (typeof sql !== 'string') throw bad('Migration inválida.');
+    if (sql.length > LIMITES.sql) throw bad('Migration muito grande (máximo 200000 caracteres).');
+    if (sql.trim()) listaMigrations.push(sql);
+  }
+  return { descricao, changelog, files: listaArquivos, migrations: listaMigrations };
+}
+
+// POST /api/update-publish/create
+const criarUpdate = async (req, res) => {
+  let dados;
   try {
+    dados = validarCorpo(req.body);
+  } catch (e) {
+    return res.status(e.status || 400).json({ message: e.message });
+  }
+
+  if (ocupado) return res.status(409).json({ message: 'Outra publicação ou snapshot está em andamento. Aguarde.' });
+  ocupado = true;
+
+  let conn;
+  try {
+    // Só vale caminho que o scan enxerga (update/create) ou que está no baseline (delete): nada de "../" nem .env.
+    const scanMap = new Map(scanFiles().map((f) => [f.path, f.absPath]));
+    let snapPaths = null;
+    if (dados.files.some((f) => f.action === 'delete')) {
+      const [rows] = await db.execute('SELECT file_path FROM file_snapshots');
+      snapPaths = new Set(rows.map((r) => r.file_path));
+    }
+
+    const preparados = [];
+    for (const f of dados.files) {
+      if (f.action === 'delete') {
+        if (!snapPaths.has(f.path)) return res.status(400).json({ message: 'Arquivo invalido na lista.' });
+        preparados.push({ path: f.path, action: 'delete', content: null, encoding: 'utf8' });
+        continue;
+      }
+      const abs = scanMap.get(f.path);
+      if (!abs) return res.status(400).json({ message: 'Arquivo invalido na lista.' });
+      let buf;
+      try {
+        buf = fs.readFileSync(abs);
+      } catch {
+        return res.status(400).json({ message: 'Arquivo invalido na lista.' });
+      }
+      const binario = ehBinario(buf);
+      preparados.push({
+        path: f.path, action: f.action, binario,
+        content: binario ? buf.toString('base64') : buf.toString('utf8'),
+        encoding: binario ? 'base64' : 'utf8',
+      });
+    }
+
+    const temEncoding = await temColuna('update_files', 'encoding');
+    if (!temEncoding && preparados.some((p) => p.binario)) {
+      return res.status(400).json({
+        message: 'Há arquivo binário selecionado e a coluna update_files.encoding não existe. Rode a migration 083 (node migrations/083_update_files_encoding.js) no servidor.',
+      });
+    }
+
+    conn = await db.getConnection();
     await conn.beginTransaction();
 
     // Gerar ID YYYY-MM-DD-NNN
@@ -569,46 +670,32 @@ const criarUpdate = async (req, res) => {
 
     let nnn = 1;
     if (existing.length > 0) {
-      const lastId = existing[0].id;
-      const lastNnn = parseInt(lastId.split('-').pop(), 10);
+      const lastNnn = parseInt(existing[0].id.split('-').pop(), 10);
       if (!isNaN(lastNnn)) nnn = lastNnn + 1;
     }
-
     const updateId = `${prefix}${String(nnn).padStart(3, '0')}`;
 
     await conn.execute(
       'INSERT INTO updates (id, descricao, changelog, criado_em) VALUES (?, ?, ?, NOW())',
-      [updateId, descricao, changelog || null]
+      [updateId, dados.descricao, dados.changelog]
     );
 
-    // Arquivos - le conteudo do disco. Paths com prefixo "external:" sao
-    // resolvidos como absolutos (configs fora de PROJECT_ROOT).
-    for (const file of files) {
-      let content = null;
-      if (file.action !== 'delete') {
-        let absPath;
-        if (file.path.startsWith(EXTERNAL_PREFIX)) {
-          const externalAbs = file.path.slice(EXTERNAL_PREFIX.length);
-          absPath = fs.existsSync(externalAbs) ? fs.realpathSync(externalAbs) : null;
-        } else {
-          absPath = path.join(PROJECT_ROOT, file.path);
-        }
-        if (absPath && fs.existsSync(absPath)) {
-          content = fs.readFileSync(absPath, 'utf8');
-        }
+    for (const p of preparados) {
+      if (temEncoding) {
+        await conn.execute(
+          'INSERT INTO update_files (update_id, file_path, action, file_content, encoding) VALUES (?, ?, ?, ?, ?)',
+          [updateId, p.path, p.action, p.content, p.encoding]
+        );
+      } else {
+        await conn.execute(
+          'INSERT INTO update_files (update_id, file_path, action, file_content) VALUES (?, ?, ?, ?)',
+          [updateId, p.path, p.action, p.content]
+        );
       }
-      await conn.execute(
-        'INSERT INTO update_files (update_id, file_path, action, file_content) VALUES (?, ?, ?, ?)',
-        [updateId, file.path, file.action || 'update', content]
-      );
     }
 
-    // Migrations
     let ordem = 1;
-    for (const migration of migrations) {
-      const sql =
-        typeof migration === 'string' ? migration : migration.sql;
-      if (!sql || !sql.trim()) continue;
+    for (const sql of dados.migrations) {
       await conn.execute(
         'INSERT INTO update_migrations (update_id, sql_content, ordem) VALUES (?, ?, ?)',
         [updateId, sql, ordem]
@@ -620,8 +707,7 @@ const criarUpdate = async (req, res) => {
 
     // Atualizar snapshots (arquivos + schema) depois de publicar
     try {
-      const currentFiles = scanFiles();
-      for (const file of currentFiles) {
+      for (const file of scanFiles()) {
         const md5 = md5File(file.absPath);
         await db.execute(
           `
@@ -634,25 +720,23 @@ const criarUpdate = async (req, res) => {
       }
       await saveSchemaSnapshot();
     } catch (snapErr) {
-      console.warn(
-        'Erro ao atualizar snapshots apos criar update:',
-        snapErr.message
-      );
+      console.warn('Erro ao atualizar snapshots apos criar update:', snapErr.message);
     }
 
     res.json({ message: 'Update criado com sucesso', id: updateId });
   } catch (err) {
-    await conn.rollback();
-    console.error('criarUpdate error:', err);
-    res.status(500).json({ message: 'Erro ao criar update: ' + err.message });
+    if (conn) { try { await conn.rollback(); } catch { /* ignora */ } }
+    falha(res, err, 'criarUpdate', 'Erro ao criar atualização.');
   } finally {
-    conn.release();
+    if (conn) conn.release();
+    ocupado = false;
   }
 };
 
 // GET /api/update-publish/:id
 const obterUpdate = async (req, res) => {
   const { id } = req.params;
+  if (!ID_UPDATE_RE.test(String(id))) return res.status(400).json({ message: 'ID de atualização inválido.' });
   try {
     const [[update]] = await db.execute(
       'SELECT * FROM updates WHERE id = ?',
@@ -661,8 +745,9 @@ const obterUpdate = async (req, res) => {
     if (!update)
       return res.status(404).json({ message: 'Update nao encontrado' });
 
+    // Sem file_content (pesado): so caminho, acao e tamanho.
     const [files] = await db.execute(
-      'SELECT file_path, action, file_content FROM update_files WHERE update_id = ? ORDER BY id ASC',
+      'SELECT file_path, action, CHAR_LENGTH(file_content) AS tamanho FROM update_files WHERE update_id = ? ORDER BY id ASC',
       [id]
     );
     const [migrations] = await db.execute(
@@ -672,14 +757,14 @@ const obterUpdate = async (req, res) => {
 
     res.json({ ...update, files, migrations });
   } catch (err) {
-    console.error('obterUpdate error:', err);
-    res.status(500).json({ message: 'Erro ao obter update: ' + err.message });
+    falha(res, err, 'obterUpdate', 'Erro ao obter atualização.');
   }
 };
 
 // DELETE /api/update-publish/:id
 const deletarUpdate = async (req, res) => {
   const { id } = req.params;
+  if (!ID_UPDATE_RE.test(String(id))) return res.status(400).json({ message: 'ID de atualização inválido.' });
   try {
     const [[update]] = await db.execute(
       'SELECT id FROM updates WHERE id = ?',
@@ -691,11 +776,80 @@ const deletarUpdate = async (req, res) => {
     await db.execute('DELETE FROM updates WHERE id = ?', [id]);
     res.json({ message: 'Update deletado com sucesso' });
   } catch (err) {
-    console.error('deletarUpdate error:', err);
-    res
-      .status(500)
-      .json({ message: 'Erro ao deletar update: ' + err.message });
+    falha(res, err, 'deletarUpdate', 'Erro ao excluir atualização.');
   }
+};
+
+// GET /api/update-publish/status (nunca devolve valor de chave)
+const statusPublicacao = async (req, res) => {
+  const out = {
+    assinatura_configurada: false,
+    chave_publica_configurada: false,
+    has_snapshot: false,
+    has_schema_snapshot: false,
+    tabelas_ok: false,
+  };
+  const { chavePrivada, chavePublica } = require('../utils/assinaturaUpdate');
+  try { out.assinatura_configurada = !!chavePrivada(); } catch { /* chave malformada = nao configurada */ }
+  try { out.chave_publica_configurada = !!chavePublica(); } catch { /* idem */ }
+  try {
+    const nomes = ['updates', 'update_files', 'update_migrations', 'file_snapshots', 'schema_snapshots'];
+    const [rows] = await db.execute(
+      `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${nomes.map(() => '?').join(',')})`,
+      nomes
+    );
+    out.tabelas_ok = new Set(rows.map((r) => r.TABLE_NAME || r.table_name)).size === nomes.length;
+    if (out.tabelas_ok) {
+      const [[a]] = await db.execute('SELECT COUNT(*) AS c FROM file_snapshots');
+      const [[b]] = await db.execute('SELECT COUNT(*) AS c FROM schema_snapshots');
+      out.has_snapshot = Number(a.c) > 0;
+      out.has_schema_snapshot = Number(b.c) > 0;
+    }
+  } catch (err) {
+    console.error('statusPublicacao error:', err);
+  }
+  res.json(out);
+};
+
+// ─── SERVIDORES AUTORIZADOS ────────────────────────────────────────────────
+
+const autorizados = require('../utils/updateAutorizados');
+
+function falhaAutorizado(res, err, contexto) {
+  if (err && err.status) return res.status(err.status).json({ message: err.message });
+  console.error(`${contexto} error:`, err);
+  if (err && err.code === 'ER_NO_SUCH_TABLE') return res.status(503).json({ message: 'Tabela plataforma_configs ausente. Rode as migrations no servidor.' });
+  return res.status(500).json({ message: 'Erro ao processar servidores autorizados.' });
+}
+const idAutorizado = (req, res) => {
+  const n = Number(req.params.aid);
+  if (!Number.isInteger(n) || n < 1) { res.status(400).json({ message: 'ID inválido.' }); return null; }
+  return n;
+};
+
+const listarAutorizados = async (req, res) => {
+  try { res.json(await autorizados.listar()); } catch (e) { falhaAutorizado(res, e, 'listarAutorizados'); }
+};
+const criarAutorizado = async (req, res) => {
+  try {
+    const b = req.body || {};
+    res.status(201).json(await autorizados.criar({ nome: b.nome, email: b.email }));
+  } catch (e) { falhaAutorizado(res, e, 'criarAutorizado'); }
+};
+const atualizarAutorizado = async (req, res) => {
+  const id = idAutorizado(req, res); if (id === null) return;
+  try {
+    const b = req.body || {};
+    res.json(await autorizados.atualizar(id, { nome: b.nome, ativo: b.ativo }));
+  } catch (e) { falhaAutorizado(res, e, 'atualizarAutorizado'); }
+};
+const novaChaveAutorizado = async (req, res) => {
+  const id = idAutorizado(req, res); if (id === null) return;
+  try { res.json(await autorizados.novaChave(id)); } catch (e) { falhaAutorizado(res, e, 'novaChaveAutorizado'); }
+};
+const removerAutorizado = async (req, res) => {
+  const id = idAutorizado(req, res); if (id === null) return;
+  try { res.json(await autorizados.remover(id)); } catch (e) { falhaAutorizado(res, e, 'removerAutorizado'); }
 };
 
 module.exports = {
@@ -705,4 +859,11 @@ module.exports = {
   criarUpdate,
   obterUpdate,
   deletarUpdate,
+  statusPublicacao,
+  listarAutorizados,
+  criarAutorizado,
+  atualizarAutorizado,
+  novaChaveAutorizado,
+  removerAutorizado,
+  ID_UPDATE_RE,
 };

@@ -1,22 +1,26 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../../db');
-const { validarAssinatura } = require('../controllers/hotmartController');
+const { validar } = require('../utils/updateAutorizados');
+const { temColuna } = require('../utils/schemaCache');
 const { chavePrivada, assinarPacote } = require('../utils/assinaturaUpdate');
+
+const NAO_AUTORIZADO = 'Servidor não autorizado.';
+const ID_UPDATE_RE = /^\d{4}-\d{2}-\d{2}-\d{3}$/;
 
 // POST /api/updates/check
 // Called by student servers - NO auth required
 router.post('/check', async (req, res) => {
-  const { email, last_update_id } = req.body;
+  const { email, chave, last_update_id } = req.body || {};
 
-  if (!email) {
-    return res.status(400).json({ authorized: false, message: 'email e obrigatorio' });
+  if (typeof email !== 'string' || !email || typeof chave !== 'string' || !chave) {
+    return res.status(400).json({ authorized: false, message: 'email e chave sao obrigatorios' });
   }
 
   try {
-    const result = await validarAssinatura(email);
+    const result = await validar(email, chave);
     if (!result.valid) {
-      return res.json({ authorized: false, message: result.reason || 'Assinatura invalida' });
+      return res.json({ authorized: false, message: NAO_AUTORIZADO });
     }
 
     const [updates] = await db.execute(
@@ -35,16 +39,19 @@ router.post('/check', async (req, res) => {
 // Called by student servers - NO auth required
 router.post('/download/:updateId', async (req, res) => {
   const { updateId } = req.params;
-  const { email } = req.body;
+  const { email, chave } = req.body || {};
 
-  if (!email) {
-    return res.status(400).json({ authorized: false, message: 'email e obrigatorio' });
+  if (typeof email !== 'string' || !email || typeof chave !== 'string' || !chave) {
+    return res.status(400).json({ authorized: false, message: 'email e chave sao obrigatorios' });
+  }
+  if (!ID_UPDATE_RE.test(String(updateId))) {
+    return res.status(400).json({ message: 'ID de atualizacao invalido' });
   }
 
   try {
-    const result = await validarAssinatura(email);
+    const result = await validar(email, chave);
     if (!result.valid) {
-      return res.status(403).json({ authorized: false, message: result.reason || 'Assinatura invalida' });
+      return res.status(403).json({ authorized: false, message: NAO_AUTORIZADO });
     }
 
     const [[update]] = await db.execute(
@@ -55,8 +62,9 @@ router.post('/download/:updateId', async (req, res) => {
       return res.status(404).json({ message: 'Update nao encontrado' });
     }
 
+    const colEncoding = (await temColuna('update_files', 'encoding')) ? ', encoding' : '';
     const [files] = await db.execute(
-      'SELECT file_path AS path, file_content AS content, action, encoding FROM update_files WHERE update_id = ? ORDER BY id ASC',
+      `SELECT file_path AS path, file_content AS content, action${colEncoding} FROM update_files WHERE update_id = ? ORDER BY id ASC`,
       [updateId]
     );
     const [migrations] = await db.execute(
