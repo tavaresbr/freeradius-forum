@@ -81,6 +81,12 @@ const REGRAS = [
   ["POST", /^\/api\/mikrotiks\/(\d+)\/enviar-hotspot$/, "equipamento.enviar_hotspot", "equipamento"],
   ["POST", /^\/api\/promocoes-whatsapp\/(\d+)\/iniciar$/, "promocao.iniciar", "promocao"],
   ["POST", /^\/api\/avisos-operacionais\/(\d+)\/iniciar$/, "aviso_operacional.iniciar", "aviso_operacional"],
+  ["POST", /^\/api\/update-publish\/create$/, "atualizacao.publicar", "atualizacao"],
+  ["DELETE", /^\/api\/update-publish\/(\d{4}-\d{2}-\d{2}-\d{3})$/, "atualizacao.excluir", "atualizacao"],
+  ["POST", /^\/api\/update-publish\/autorizados$/, "atualizacao.autorizado", "atualizacao_autorizado"],
+  ["PUT", /^\/api\/update-publish\/autorizados\/(\d+)$/, "atualizacao.autorizado", "atualizacao_autorizado"],
+  ["POST", /^\/api\/update-publish\/autorizados\/(\d+)\/nova-chave$/, "atualizacao.autorizado", "atualizacao_autorizado"],
+  ["DELETE", /^\/api\/update-publish\/autorizados\/(\d+)$/, "atualizacao.autorizado", "atualizacao_autorizado"],
 ];
 
 /** { acao, entidade, id } da requisicao, ou null se nao e' auditada. Puro (testavel). */
