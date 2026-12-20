@@ -29,6 +29,17 @@ export default function SuporteBalao({ empresaNome }) {
 
   const modoChat = cfg?.ativo && cfg.modo === "chat";
 
+  // A barra inferior do celular abre o chat e mostra o contador por eventos de janela.
+  useEffect(() => {
+    const abrir = () => setAberto((v) => !v);
+    window.addEventListener("suporte:alternar", abrir);
+    return () => window.removeEventListener("suporte:alternar", abrir);
+  }, []);
+  useEffect(() => {
+    const ok = !!(cfg?.ativo && disponivel && (cfg.modo === "chat" || cfg.whatsapp));
+    window.dispatchEvent(new CustomEvent("suporte:estado", { detail: { disponivel: ok, naoLidas: aberto ? 0 : naoLidas, aberto } }));
+  }, [cfg, disponivel, naoLidas, aberto]);
+
   const buscar = useCallback(async () => {
     try {
       const r = await fetch(`/api/suporte/chat?depois_de=${ultimoId.current}`, { headers: headers() });
@@ -81,7 +92,7 @@ export default function SuporteBalao({ empresaNome }) {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2 print:hidden">
+    <div className="fixed bottom-24 right-4 lg:bottom-4 z-40 flex flex-col items-end gap-2 print:hidden">
       {aberto && (
         <div role="dialog" aria-label="Suporte" className="w-80 max-w-[calc(100vw-2rem)] bg-[#161a26] border border-gray-700 rounded-2xl shadow-xl overflow-hidden flex flex-col">
           <div className="flex items-center justify-between bg-green-600 text-white px-4 py-3">
@@ -119,7 +130,7 @@ export default function SuporteBalao({ empresaNome }) {
         </div>
       )}
       <button type="button" onClick={() => setAberto((v) => !v)} aria-label="Falar com o suporte" aria-expanded={aberto}
-        className="relative w-12 h-12 rounded-full bg-green-600 hover:bg-green-500 text-white shadow-lg flex items-center justify-center cursor-pointer">
+        className="hidden lg:flex relative w-12 h-12 rounded-full bg-green-600 hover:bg-green-500 text-white shadow-lg flex items-center justify-center cursor-pointer">
         <MessageCircle size={22} />
         {!aberto && naoLidas > 0 && <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-red-500 text-[11px] flex items-center justify-center">{naoLidas}</span>}
       </button>
