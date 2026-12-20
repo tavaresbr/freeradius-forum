@@ -4,6 +4,7 @@ import useTabelasMobile from "../../hooks/useTabelasMobile";
 import { Link, useNavigate, useLocation, useParams } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import SuporteBalao from "./SuporteBalao";
+import BarraInferior from "./BarraInferior";
 import MarcaApex from "../public/MarcaApex";
 import ToggleTema from "../ToggleTema";
 import TogglePrivacidade from "../TogglePrivacidade";
@@ -494,7 +495,7 @@ export default function AdminLayout({ children }) {
         </header>
 
         {/* Page Content */}
-        <main ref={mainRef} className="flex-1 min-w-0 p-4 lg:p-8 text-gray-300">
+        <main ref={mainRef} className="flex-1 min-w-0 p-4 pb-28 lg:pb-8 lg:p-8 text-gray-300">
           {mostrarAvisoWhatsapp && (
             <div className="mb-4 bg-yellow-900/30 border border-yellow-700/50 text-yellow-200 rounded-lg px-4 py-3 flex items-start gap-3">
               <svg className="w-5 h-5 flex-shrink-0 mt-0.5 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -535,6 +536,7 @@ export default function AdminLayout({ children }) {
           {recursoBloqueado ? <RecursoBloqueado titulo={recursoBloqueado} basePath={basePath} /> : children}
         </main>
       </div>
+      <BarraInferior basePath={basePath} hasPermission={hasPermission} isSuperAdmin={isSuperAdmin} podeAtendimento={podeAtendimento} badgeWa={naoLidasWa} />
       <SuporteBalao empresaNome={user?.empresa_nome || slug} />
     </div>
   );
