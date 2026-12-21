@@ -1,10 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
+import useFiltroLista from "../../components/admin/FiltroLista";
 
 export default function Portais() {
   const [portais, setPortais] = useState([]);
   const [planos, setPlanos] = useState([]);
+  const { lista: portaisVisiveis, barra: barraFiltro } = useFiltroLista(portais, {
+    placeholder: "Buscar portal por nome ou endereço…",
+    campos: (p) => [p.nome, p.slug, p.descricao, p.template_nome],
+    selects: [{ key: "tipo", label: "Tipo", get: (p) => p.tipo || "" }],
+  });
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editando, setEditando] = useState(null);
@@ -148,8 +154,10 @@ export default function Portais() {
           <div className="text-gray-500">Carregando...</div>
         </div>
       ) : (
+        <>
+        {barraFiltro}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {portais.map((p) => (
+          {portaisVisiveis.map((p) => (
             <div key={p.id} className="bg-[#1a1d27] rounded-xl border border-gray-800 p-4 sm:p-5 hover:border-gray-700 transition-all">
               <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
                 <div className="flex items-center gap-3 min-w-0">
@@ -224,6 +232,7 @@ export default function Portais() {
             </div>
           ))}
         </div>
+        </>
       )}
     </AdminLayout>
   );

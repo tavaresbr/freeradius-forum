@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import useFiltroLista from "../../components/admin/FiltroLista";
 import { Link, useParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import CamposAgenda, { resumoAgenda } from "../../components/admin/CamposAgenda";
@@ -9,6 +10,11 @@ export default function Campanhas() {
   const { empresaSlug } = useParams();
   const [campanhas, setCampanhas] = useState([]);
   const [loading, setLoading] = useState(true);
+  const { lista: campanhasVisiveis, barra: barraFiltro } = useFiltroLista(campanhas, {
+    placeholder: "Buscar campanha por nome ou descrição…",
+    campos: (c) => [c.nome, c.descricao, c.portais_em_uso],
+    selects: [{ key: "status", label: "Status", get: (c) => (c.ativo ? "Ativo" : "Inativo") }, { key: "uso", label: "Uso", get: (c) => (c.portais_em_uso ? "Em uso" : "Sem uso") }],
+  });
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState(null); // null = nova campanha; numero = editando nome/descricao/agenda
   const [form, setForm] = useState(FORM_VAZIO);
@@ -136,7 +142,7 @@ export default function Campanhas() {
         ) : campanhas.length === 0 ? (
           <p className="text-gray-500 text-sm">Nenhuma campanha cadastrada.</p>
         ) : (
-          <table className="w-full text-left text-sm">
+          <>{barraFiltro}<table className="w-full text-left text-sm">
             <thead className="text-gray-500 border-b border-gray-800">
               <tr>
                 <th className="p-2">Nome</th>
@@ -149,7 +155,7 @@ export default function Campanhas() {
               </tr>
             </thead>
             <tbody>
-              {campanhas.map((c) => (
+              {campanhasVisiveis.map((c) => (
                 <tr key={c.id} className="border-b border-gray-800 hover:bg-[#151821]">
                   <td className="p-2 font-semibold text-white">{c.nome}</td>
                   <td className="p-2 text-gray-400 text-xs max-w-xs truncate">
@@ -201,7 +207,7 @@ export default function Campanhas() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></>
         )}
       </div>
 

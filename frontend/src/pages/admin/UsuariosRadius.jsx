@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import AdminLayout from '@/components/admin/AdminLayout';
+import useFiltroLista from '@/components/admin/FiltroLista';
 import { useAuth } from '../../contexts/AuthContext';
 
 const UsuariosRadius = () => {
@@ -13,6 +14,11 @@ const UsuariosRadius = () => {
   const [planoSelecionado, setPlanoSelecionado] = useState('');
   const [status, setStatus] = useState('');
   const [usuarios, setUsuarios] = useState([]);
+  const { lista: usuariosVisiveis, barra: barraFiltro } = useFiltroLista(usuarios, {
+    placeholder: "Buscar usuário…",
+    campos: (u) => [u.username, u.plano, u.nas],
+    selects: [{ key: "plano", label: "Plano", get: (u) => u.plano || "" }, { key: "nas", label: "NAS", get: (u) => u.nas || "" }],
+  });
   const [mostrarModal, setMostrarModal] = useState(false);
 
   const token = localStorage.getItem('admin_token');
@@ -111,6 +117,7 @@ const UsuariosRadius = () => {
 
         <div className="mt-8">
           <h3 className="text-lg font-semibold mb-2">Usuários cadastrados</h3>
+          {barraFiltro}
           <div className="overflow-x-auto">
             <table className="w-full table-auto border text-sm">
               <thead className="bg-[#151821]">
@@ -122,7 +129,7 @@ const UsuariosRadius = () => {
                 </tr>
               </thead>
               <tbody>
-                {usuarios.map((u, idx) => (
+                {usuariosVisiveis.map((u, idx) => (
                   <tr key={idx} className="border-t border-gray-800">
                     <td className="px-4 py-2"><span className="dado-sensivel">{u.username}</span></td>
                     <td className="px-4 py-2">{u.plano || '-'}</td>

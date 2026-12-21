@@ -4,6 +4,7 @@ import GatewayWizard from "../../components/admin/GatewayWizard";
 import TrilhaAtivacao, { progresso } from "../../components/admin/TrilhaAtivacao";
 import AlertasEquipamentos from "../../components/admin/AlertasEquipamentos";
 import Sensivel from "../../components/Sensivel";
+import useFiltroLista from "../../components/admin/FiltroLista";
 
 // Badges por tipo de gateway (default mikrotik pra linhas antigas sem tipo)
 const TIPO_BADGES = {
@@ -17,6 +18,15 @@ const TIPO_BADGES = {
 export default function Mikrotiks() {
   const [mikrotiks, setMikrotiks] = useState([]);
   const [portais, setPortais] = useState([]);
+  const { lista: equipamentosVisiveis, barra: barraFiltro } = useFiltroLista(mikrotiks, {
+    placeholder: "Buscar equipamento por nome ou IP…",
+    campos: (m) => [m.nome, m.ip, m.vpn_ip, m.portal_nome],
+    selects: [
+      { key: "tipo", label: "Tipo", get: (m) => (m.tipo || "mikrotik").replace(/^./, (c) => c.toUpperCase()) },
+      { key: "status", label: "Status", get: (m) => (m.status === "online" ? "Online" : m.status === "offline" ? "Offline" : "") },
+      { key: "portal", label: "Portal", get: (m) => m.portal_nome || "Sem portal" },
+    ],
+  });
   const [showGwWizard, setShowGwWizard] = useState(false);
   const [editandoGw, setEditandoGw] = useState(null);
   const [showInfoModal, setShowInfoModal] = useState(false);
@@ -611,6 +621,7 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
           <span className="text-gray-300">📶</span> Equipamentos Cadastrados
         </h2>
         {erro && <p className="text-red-600 mb-4">{erro}</p>}
+        {barraFiltro}
         <div className="hidden md:block">
         <table className="w-full text-left text-sm">
           <thead className="text-gray-500 border-b border-gray-800">
@@ -626,7 +637,7 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
             </tr>
           </thead>
           <tbody>
-            {mikrotiks.map((m) => {
+            {equipamentosVisiveis.map((m) => {
               const badge = TIPO_BADGES[m.tipo] || TIPO_BADGES.mikrotik;
               const isMikrotik = !m.tipo || m.tipo === "mikrotik";
               return (
@@ -670,7 +681,7 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
         </table>
         </div>
         <div className="md:hidden space-y-3">
-          {mikrotiks.map((m) => {
+          {equipamentosVisiveis.map((m) => {
             const badge = TIPO_BADGES[m.tipo] || TIPO_BADGES.mikrotik;
             return (
               <div key={m.id} className="bg-[#151821] border border-gray-800 rounded-lg p-3 space-y-2">

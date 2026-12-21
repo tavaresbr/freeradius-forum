@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import useFiltroLista from "../../components/admin/FiltroLista";
 import AdminLayout from "../../components/admin/AdminLayout";
 import AdicionarPeerFlow, { PeerConfigModal } from "../../components/admin/AdicionarPeerFlow";
 import { VENDORS, vendorDoTipo } from "../../constants/gatewayTipos";
@@ -6,6 +7,14 @@ import { VENDORS, vendorDoTipo } from "../../constants/gatewayTipos";
 export default function Wireguard() {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
+  const { lista: clientesVisiveis, barra: barraFiltro } = useFiltroLista(status?.clients, {
+    placeholder: "Buscar peer por nome ou IP…",
+    campos: (c) => [c.name, c.address],
+    selects: [
+      { key: "tipo", label: "Tipo", get: (c) => vendorDoTipo(c.tipo).nome },
+      { key: "online", label: "Situação", get: (c) => (c.latestHandshakeAt ? "Online" : "Offline") },
+    ],
+  });
   const [showAddModal, setShowAddModal] = useState(false);
   const [showScriptModal, setShowScriptModal] = useState(false);
   const [scriptData, setScriptData] = useState({ tipo: "mikrotik", script: "", conf: "", nome: "" });
@@ -221,6 +230,7 @@ export default function Wireguard() {
           </div>
         </div>
 
+        {barraFiltro}
         {/* Table */}
         <div className="bg-[#1e2330] rounded-xl overflow-hidden border border-gray-800">
           <div className="hidden md:block overflow-x-auto">
@@ -237,7 +247,7 @@ export default function Wireguard() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
-                {status?.clients?.map((client) => {
+                {clientesVisiveis.map((client) => {
                   const isOnline = client.latestHandshakeAt && (new Date() - new Date(client.latestHandshakeAt)) < 180000; // 3 min
                   return (
                     <tr key={client.id} className="hover:bg-[#252b3b] transition-colors">
@@ -281,7 +291,7 @@ export default function Wireguard() {
             </table>
           </div>
           <div className="md:hidden divide-y divide-gray-800">
-            {status?.clients?.map((client) => {
+            {clientesVisiveis.map((client) => {
               const isOnline = client.latestHandshakeAt && (new Date() - new Date(client.latestHandshakeAt)) < 180000;
               return (
                 <div key={client.id} className="p-4 space-y-2">

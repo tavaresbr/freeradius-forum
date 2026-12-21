@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import AdminLayout from "../../components/admin/AdminLayout";
 import { Send } from "lucide-react";
 import usePrivacidade from "../../hooks/usePrivacidade";
+import useFiltroLista from "../../components/admin/FiltroLista";
 
 export default function Planos() {
   const { ligada: privacidade } = usePrivacidade();
@@ -21,6 +22,16 @@ export default function Planos() {
     address_pool: "default-dhcp",
     shared_users: 10,
     ativo: true,
+  });
+  const nomeEquip = (id) => mikrotiks.find((m) => m.id === id)?.nome || (id ? `Equipamento ${id}` : "Sem equipamento");
+  const { lista: planosVisiveis, barra: barraFiltro } = useFiltroLista(planos, {
+    placeholder: "Buscar plano por nome ou descrição…",
+    campos: (p) => [p.nome, p.descricao],
+    selects: [
+      { key: "status", label: "Status", get: (p) => (p.ativo ? "Ativo" : "Inativo") },
+      { key: "preco", label: "Preço", get: (p) => (Number(p.valor) > 0 ? "Pago" : "Grátis") },
+      { key: "equip", label: "Equipamento", get: (p) => nomeEquip(p.mikrotik_id) },
+    ],
   });
   const token = localStorage.getItem("admin_token");
 
@@ -205,6 +216,7 @@ export default function Planos() {
 
       <div className="bg-[#1a1d27] border border-gray-800 rounded-xl p-6">
         <h2 className="text-xl font-semibold mb-4">Planos Cadastrados</h2>
+        {!loading && barraFiltro}
         {loading ? (
           <p>Carregando...</p>
         ) : (
@@ -220,7 +232,7 @@ export default function Planos() {
               </tr>
             </thead>
             <tbody>
-              {planos.map((p) => (
+              {planosVisiveis.map((p) => (
                 <tr key={p.id} className="border-b hover:bg-[#151821]">
                   <td className="p-2">
                     <div className="font-semibold">{p.nome}</div>
