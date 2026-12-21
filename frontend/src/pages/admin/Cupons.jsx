@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
+import useFiltroLista from "../../components/admin/FiltroLista";
 import AdminLayout from "../../components/admin/AdminLayout";
 
 const inputCls = "w-full bg-[#0d1117] border border-gray-700 text-white px-3 py-2 rounded focus:outline-none focus:border-blue-500 text-sm";
@@ -15,6 +16,11 @@ export default function Cupons() {
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   const [lista, setLista] = useState([]);
   const [planos, setPlanos] = useState([]);
+  const { lista: cuponsVisiveis, barra: barraFiltro } = useFiltroLista(lista, {
+    placeholder: "Buscar cupom pelo código…",
+    campos: (c) => [c.codigo],
+    selects: [{ key: "situacao", label: "Situação", get: (c) => (c.ativo ? "Ativo" : "Inativo") }, { key: "plano", label: "Plano", get: (c) => c.plano_nome || "Todos" }],
+  });
   const [form, setForm] = useState(VAZIO);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -121,6 +127,7 @@ export default function Cupons() {
           </div>
         </form>
 
+        {barraFiltro}
         <div className="bg-[#1a1d27] border border-gray-800 rounded-xl overflow-hidden">
           <table className="w-full text-sm text-left">
             <thead className="text-gray-400 border-b border-gray-800">
@@ -128,7 +135,7 @@ export default function Cupons() {
             </thead>
             <tbody className="text-gray-200">
               {lista.length === 0 && <tr><td colSpan={7} className="p-4 text-center text-gray-500">Nenhum cupom cadastrado.</td></tr>}
-              {lista.map((c) => (
+              {cuponsVisiveis.map((c) => (
                 <tr key={c.id} className="border-b border-gray-800/60">
                   <td className="p-3 font-mono">{c.codigo}</td>
                   <td className="p-3">{descricao(c)}</td>

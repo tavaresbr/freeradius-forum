@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import AdminLayout from "../../components/admin/AdminLayout";
+import useFiltroLista from "../../components/admin/FiltroLista";
 
 export default function Usuarios() {
   const [usuarios, setUsuarios] = useState([]);
@@ -41,6 +42,11 @@ export default function Usuarios() {
   // Primeiro usuario da empresa e' sempre Administrador (o servidor tambem forca).
   const primeiroUsuario = usuarios.length === 0 && !editando;
   const rotuloPerfil = (chave) => (perfis.find((p) => p.chave === chave) || {}).nome || "—";
+  const { lista: usuariosVisiveis, barra: barraFiltro } = useFiltroLista(usuarios, {
+    placeholder: "Buscar por nome ou e-mail…",
+    campos: (a) => [a.nome, a.email],
+    selects: [{ key: "perfil", label: "Perfil", get: (a) => rotuloPerfil(a.perfil) }],
+  });
   const descricaoPerfil = (perfis.find((p) => p.chave === (primeiroUsuario ? "administrador" : form.perfil)) || {}).descricao;
 
   const handleSubmit = async (e) => {
@@ -132,6 +138,7 @@ export default function Usuarios() {
 
       {erro && !showModal && <p className="text-red-400 text-sm mb-4">{erro}</p>}
 
+      {barraFiltro}
       <div className="bg-[#1a1d27] rounded border border-gray-800 p-4">
         <table className="w-full text-sm">
           <thead>
@@ -145,7 +152,7 @@ export default function Usuarios() {
             </tr>
           </thead>
           <tbody>
-            {usuarios.map((a) => (
+            {usuariosVisiveis.map((a) => (
               <tr key={a.id} className="border-b hover:bg-[#151821]">
                 <td className="p-2">{a.id}</td>
                 <td className="p-2 dado-sensivel">{a.nome || "—"}</td>

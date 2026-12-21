@@ -1,10 +1,16 @@
 // frontend/src/pages/admin/Sessoes.jsx
 import React, { useEffect, useState } from "react";
 import AdminLayout from "../../components/admin/AdminLayout";
+import useFiltroLista from "../../components/admin/FiltroLista";
 
 export default function Sessoes() {
   const [sessoes, setSessoes] = useState([]);
   const [loading, setLoading] = useState(true);
+  const { lista: sessoesVisiveis, barra: barraFiltro } = useFiltroLista(sessoes, {
+    placeholder: "Buscar por usuário, CPF, MAC ou IP…",
+    campos: (s) => [s.username, s.cpf, s.mac, s.ip],
+    selects: [{ key: "nas", label: "Equipamento", get: (s) => s.gateway || "" }],
+  });
 
   const carregarSessoes = async () => {
     try {
@@ -52,6 +58,7 @@ export default function Sessoes() {
     <AdminLayout>
       <div className="p-6">
         <h1 className="text-2xl font-bold mb-4">Sessões RADIUS Ativas</h1>
+        {barraFiltro}
         <div className="overflow-auto rounded-lg border border-gray-800 bg-[#1a1d27]">
           <table className="min-w-full text-sm text-white">
             <thead className="bg-[#151821] text-xs uppercase text-gray-400">
@@ -66,7 +73,7 @@ export default function Sessoes() {
               </tr>
             </thead>
             <tbody>
-              {sessoes.map((s, idx) => (
+              {sessoesVisiveis.map((s, idx) => (
                 <tr key={idx} className="border-t border-gray-800">
                   <td className="p-3 dado-sensivel">{s.username}</td>
                   <td className="p-3 dado-sensivel">{s.cpf || "-"}</td>
