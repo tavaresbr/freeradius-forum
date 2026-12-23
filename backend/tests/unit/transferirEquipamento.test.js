@@ -28,6 +28,7 @@ function setup({ destino = { id: 9, nome: 'Destino', ativo: 1 }, eq = { id: 5, n
       },
       'src/utils/empresaSetup.js': { criarPlanoPadraoEquipamento: async () => {} },
       'src/utils/vpnIp.js': { ipNaVpn: () => false },
+      'src/utils/schemaCache.js': { temColuna: async () => true, limparCache() {} },
     },
   });
   return { mod, db, desfez: () => desfez };
@@ -39,9 +40,10 @@ test('transfere: muda empresa, NAS, desvincula planos e cancela vouchers disponi
   const r = await mod.transferirEquipamento(args);
   assert.equal(r.ok, true);
   assert.equal(r.resumo.planos_desvinculados, 2);
+  assert.ok(db.calls.some((c) => /^UPDATE mikrotiks SET empresa_id = \?, portal_id = \?, transferido_em = NOW\(\)/.test(c.sql)));
   assert.equal(r.resumo.vouchers_cancelados, 4);
   const sqls = db.calls.map((c) => c.sql);
-  assert.ok(sqls.some((s) => /^UPDATE mikrotiks SET empresa_id = \?, portal_id = \? WHERE id = \? AND empresa_id = \?/.test(s)));
+  assert.ok(sqls.some((s) => /^UPDATE mikrotiks SET empresa_id = \?, portal_id = \?, transferido_em = NOW\(\) WHERE id = \? AND empresa_id = \?/.test(s)));
   assert.ok(sqls.some((s) => /^UPDATE nas SET empresa_id/.test(s)));
   assert.ok(sqls.some((s) => /UPDATE vouchers SET status = 'cancelado'.*status = 'disponivel'/.test(s)));
   assert.equal(sqls.filter((s) => /INSERT INTO empresa_historico/.test(s)).length, 2);

@@ -27,6 +27,7 @@ const db = require("../../db");
 const GatewayDriver = require("./GatewayDriver");
 const { liberarUsuario, removerUsuarioPorMac } = require("../controllers/mikrotikAPIController");
 const syncConnectionLogs = require("../jobs/syncConnectionLogs");
+const { filtroNasPorData } = require("../utils/nasTransferido");
 
 class OmadaDriver extends GatewayDriver {
   constructor(gateway = {}) {
@@ -77,6 +78,7 @@ class OmadaDriver extends GatewayDriver {
    * @param {Object} p - { empresa_id }
    */
   async getActiveSessions({ empresa_id }) {
+    const filtroNas = await filtroNasPorData();
     const [sessoes] = await db.query(`
       SELECT
         ra.username,
@@ -89,7 +91,7 @@ class OmadaDriver extends GatewayDriver {
         ra.acctinputoctets AS bytes_entrada,
         ra.acctoutputoctets AS bytes_saida
       FROM radacct ra
-      INNER JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+      INNER JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci${filtroNas}
       LEFT JOIN (
          SELECT mac, empresa_id, MAX(cpf) as cpf
          FROM leads

@@ -58,6 +58,7 @@ test('trilhaDaEmpresa filtra toda query por empresa_id e tolera tabela ausente',
   assert.equal(out[1].etapas.find((e) => e.chave === 'conexao').estado, 'desconhecido');
   assert.ok(db.calls.length >= 4);
   for (const c of db.calls) {
+    if (/INFORMATION_SCHEMA/.test(c.sql)) continue; // sonda de esquema (coluna transferido_em), sem dado de empresa
     assert.match(c.sql, /empresa_id/i, c.sql);
     assert.ok(c.params.includes(777), c.sql);
   }

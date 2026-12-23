@@ -1,6 +1,7 @@
 const db = require("../../db");
 const { temRecurso } = require("../utils/assinatura");
 const { _condicaoEmpresa: condicaoEmpresa } = require("./radiusLogsController");
+const { filtroNasPorData } = require("../utils/nasTransferido");
 
 exports.getDashboard = async (req, res) => {
   try {
@@ -81,11 +82,12 @@ exports.getHoje = async (req, res) => {
   try {
     // Mesmo criterio de empresa das Sessoes Ativas (equipamento pelo NAS-IP, dono do username, prefixo e<id>_).
     const emp2 = condicaoEmpresa(emp);
+    const filtroNas = await filtroNasPorData();
     const [[c]] = await db.query(
       `SELECT COUNT(DISTINCT IF(ra.acctstoptime IS NULL, ra.username, NULL)) AS abertas,
               COUNT(DISTINCT IF(ra.acctstarttime >= CURDATE(), ra.username, NULL)) AS novas
          FROM radacct ra
-         LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+         LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci${filtroNas}
          LEFT JOIN radius_users ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci
         WHERE (ra.acctstoptime IS NULL OR ra.acctstarttime >= CURDATE()) AND ${emp2.sql}`,
       emp2.params

@@ -106,12 +106,15 @@ async function buscarFatos(db, empresaId) {
     return { porEquipamento, semEquipamento };
   });
   const sessoes = await seguro(async () => {
+    // Equipamento transferido (migration 085): so conta sessao iniciada depois da transferencia.
+    const [col] = await db.execute("SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mikrotiks' AND COLUMN_NAME = 'transferido_em'");
+    const filtroNas = col && col.length ? " AND (m.transferido_em IS NULL OR ra.acctstarttime >= m.transferido_em)" : "";
     const [rows] = await db.execute(
       `SELECT m.id AS mikrotik_id, COUNT(*) AS total,
               SUM(CASE WHEN ra.acctstoptime IS NULL THEN 1 ELSE 0 END) AS abertas,
               MIN(ra.acctstarttime) AS primeira
        FROM radacct ra
-       JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+       JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci${filtroNas}
        WHERE m.empresa_id = ?
        GROUP BY m.id`,
       [empresaId]
