@@ -46,6 +46,23 @@ function montar({ cfg = {}, linha, contagem = 0, envioFalha = false, recurso = t
   return { c, db, enviados, leadCalls };
 }
 
+test('celularPortal utils: fundo (tipo, cores, escurecer) higienizado e imagem so de upload proprio', () => {
+  const pad = cel.sanitizarConfig({});
+  assert.strictEqual(pad.fundo_tipo, 'padrao');
+  assert.ok(!('fundo_imagem' in pad));
+  const c = cel.sanitizarConfig({ fundo_tipo: 'degrade', fundo_cor1: '#112233', fundo_cor2: 'red', fundo_escurecer: 99 });
+  assert.strictEqual(c.fundo_tipo, 'degrade');
+  assert.strictEqual(c.fundo_cor1, '#112233');
+  assert.strictEqual(c.fundo_cor2, cel.CONFIG_PADRAO.fundo_cor2);      // cor invalida volta ao padrao
+  assert.strictEqual(c.fundo_escurecer, cel.CONFIG_PADRAO.fundo_escurecer);
+  assert.strictEqual(cel.sanitizarConfig({ fundo_tipo: 'javascript' }).fundo_tipo, 'padrao');
+  const boa = '/uploads/logos/portal-fundo-9-1700000000000.jpg';
+  assert.strictEqual(cel.sanitizarConfig({ fundo_imagem: boa }).fundo_imagem, boa);
+  for (const ruim of ['https://x.com/a.jpg', '/uploads/logos/../../etc/passwd', '/uploads/logos/portal-9-1.jpg', 'url(javascript:1)', '/uploads/logos/portal-fundo-9-1.svg']) {
+    assert.ok(!('fundo_imagem' in cel.sanitizarConfig({ fundo_imagem: ruim })), ruim);
+  }
+});
+
 test('enviarCodigo: manda 6 digitos pelo WhatsApp, grava so o hash e nunca devolve o codigo', async () => {
   const fim = silencia();
   const { c, db, enviados } = montar();

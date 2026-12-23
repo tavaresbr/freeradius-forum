@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { redirecionarHotspot } from "../../utils/hotspotRedirect";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
 import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
+import { estiloFundo } from "../../utils/estiloFundoCelular";
 
 // Portal "Cadastro por celular": o cliente digita o celular (e o nome, se a empresa pedir) e, quando a empresa exige,
 // confirma com um código de 6 dígitos recebido no WhatsApp. A liberação é a do portal Lead (feita no servidor).
@@ -11,6 +12,7 @@ const mascaraCelular = (v) => {
   return d.replace(/(\d{5})(\d)/, "$1-$2");
 };
 const ESPERA_REENVIO = 30;
+
 
 export default function CadastroCelular() {
   const [cfg, setCfg] = useState({});
@@ -106,7 +108,7 @@ export default function CadastroCelular() {
     entrar(codigo);
   };
 
-  const bgStyle = cfg.cor_fundo_1 ? { background: `linear-gradient(135deg, ${cfg.cor_fundo_1}, ${cfg.cor_fundo_2 || cfg.cor_fundo_1})` } : undefined;
+  const bgStyle = estiloFundo(cfg);
   const btnStyle = cfg.cor_botao ? { backgroundColor: cfg.cor_botao } : undefined;
   const classeBotao = `w-full text-white py-3.5 rounded-lg font-semibold shadow-lg transition-all duration-200 disabled:opacity-50 ${!btnStyle ? "portal-btn-sinal" : "hover:opacity-90"}`;
   const campo = "w-full border border-gray-300 rounded-lg px-4 py-3 focus:ring-2 focus:ring-emerald-500 focus:border-transparent transition-all";

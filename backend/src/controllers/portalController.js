@@ -140,7 +140,10 @@ exports.atualizarPortal = async (req, res) => {
       configuracoesFinal = m.config;
     }
     if (portal.tipo === 'celular' && configuracoesFinal && typeof configuracoesFinal === 'object') {
-      configuracoesFinal = sanitizarConfigCelular(configuracoesFinal);
+      // A imagem de fundo so muda pelo upload (POST/DELETE /:id/fundo): nunca vem do corpo do PUT.
+      let guardada = {};
+      try { guardada = JSON.parse(portal.configuracoes || '{}'); } catch (e) { /* sem imagem */ }
+      configuracoesFinal = sanitizarConfigCelular({ ...configuracoesFinal, fundo_imagem: guardada.fundo_imagem });
     }
     if (configuracoesFinal && typeof configuracoesFinal === 'object' && configuracoesFinal.campos !== undefined) {
       configuracoesFinal = { ...configuracoesFinal, campos: normalizarCampos(configuracoesFinal.campos) };
@@ -376,6 +379,76 @@ exports.uploadLogo = async (req, res) => {
   } catch (err) {
     console.error("Erro no upload de logo:", err);
     res.status(500).json({ message: "Erro ao fazer upload da logo" });
+  }
+};
+
+// Imagem de fundo do portal "Cadastro por celular" (so desse tipo; o arquivo e' gravado pela rota com multer).
+const fs = require('fs');
+const path = require('path');
+const { imagemFundoValida } = require('../utils/celularPortal');
+const PASTAS_UPLOAD = [
+  path.join(__dirname, '../../../frontend/dist/uploads/logos'),
+  path.join(__dirname, '../../../frontend/public/uploads/logos'),
+];
+function apagarArquivoFundo(url) {
+  if (!imagemFundoValida(url)) return;
+  for (const pasta of PASTAS_UPLOAD) { try { fs.unlinkSync(path.join(pasta, path.basename(url))); } catch (e) { /* ja nao existe */ } }
+}
+async function portalCelular(req) {
+  const [[portal]] = await db.query("SELECT configuracoes FROM portais WHERE id = ? AND empresa_id = ? AND tipo = 'celular'", [req.params.id, req.empresa_id]);
+  if (!portal) return null;
+  let config = {};
+  try { config = JSON.parse(portal.configuracoes || '{}'); } catch (e) { /* padrao */ }
+  return config;
+}
+exports.uploadFundo = async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ message: "Nenhuma imagem enviada" });
+    const config = await portalCelular(req);
+    if (!config) { apagarArquivoFundo(`/uploads/logos/${req.file.filename}`); return res.status(404).json({ message: "Portal não encontrado" }); }
+    const url = `/uploads/logos/${req.file.filename}`;
+    if (!imagemFundoValida(url)) return res.status(400).json({ message: "Imagem inválida" });
+    apagarArquivoFundo(config.fundo_imagem);
+    config.fundo_imagem = url;
+    config.fundo_tipo = 'imagem';
+    await db.query("UPDATE portais SET configuracoes = ? WHERE id = ? AND empresa_id = ?", [JSON.stringify(sanitizarConfigCelular(config)), req.params.id, req.empresa_id]);
+    res.json({ message: "Imagem de fundo enviada", fundo_imagem: url });
+  } catch (err) {
+    console.error("Erro no upload do fundo:", err.message);
+    res.status(500).json({ message: "Erro ao enviar a imagem de fundo" });
+  }
+};
+// Remove a logo do portal (so arquivos gerados pelo upload de logo: /uploads/logos/portal-<id>-<timestamp>.<ext>).
+exports.removerLogo = async (req, res) => {
+  try {
+    const [[portal]] = await db.query("SELECT configuracoes, logo_url FROM portais WHERE id = ? AND empresa_id = ?", [req.params.id, req.empresa_id]);
+    if (!portal) return res.status(404).json({ message: "Portal não encontrado" });
+    let config = {};
+    try { config = JSON.parse(portal.configuracoes || '{}'); } catch (e) { /* padrao */ }
+    delete config.logo_url;
+    await db.query("UPDATE portais SET configuracoes = ?, logo_url = NULL WHERE id = ? AND empresa_id = ?", [JSON.stringify(config), req.params.id, req.empresa_id]);
+    const url = String(portal.logo_url || '');
+    if (/^\/uploads\/logos\/portal-\d+-\d+\.(jpg|png|gif|webp)$/.test(url)) {
+      for (const pasta of PASTAS_UPLOAD) { try { fs.unlinkSync(path.join(pasta, path.basename(url))); } catch (e) { /* ja nao existe */ } }
+    }
+    res.json({ message: "Logo removida" });
+  } catch (err) {
+    console.error("Erro ao remover logo:", err.message);
+    res.status(500).json({ message: "Erro ao remover a logo" });
+  }
+};
+exports.removerFundo = async (req, res) => {
+  try {
+    const config = await portalCelular(req);
+    if (!config) return res.status(404).json({ message: "Portal não encontrado" });
+    apagarArquivoFundo(config.fundo_imagem);
+    delete config.fundo_imagem;
+    if (config.fundo_tipo === 'imagem') config.fundo_tipo = 'padrao';
+    await db.query("UPDATE portais SET configuracoes = ? WHERE id = ? AND empresa_id = ?", [JSON.stringify(sanitizarConfigCelular(config)), req.params.id, req.empresa_id]);
+    res.json({ message: "Imagem de fundo removida" });
+  } catch (err) {
+    console.error("Erro ao remover o fundo:", err.message);
+    res.status(500).json({ message: "Erro ao remover a imagem de fundo" });
   }
 };
 

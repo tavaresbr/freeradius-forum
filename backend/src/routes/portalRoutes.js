@@ -30,6 +30,16 @@ const upload = multer({ storage, limits: { fileSize: 2 * 1024 * 1024 }, fileFilt
   else cb(new Error('Apenas imagens JPG, PNG, GIF ou WEBP são permitidas'));
 }});
 
+// Fundo do portal celular: nome proprio (so este padrao e' aceito como imagem de fundo pelo servidor).
+const storageFundo = multer.diskStorage({
+  destination: uploadsDir,
+  filename: (req, file, cb) => cb(null, `portal-fundo-${parseInt(req.params.id, 10) || 0}-${Date.now()}${MIME_EXT[file.mimetype] || '.bin'}`),
+});
+const uploadFundo = multer({ storage: storageFundo, limits: { fileSize: 2 * 1024 * 1024 }, fileFilter: (req, file, cb) => {
+  if (MIME_EXT[file.mimetype]) cb(null, true);
+  else cb(new Error('Apenas imagens JPG, PNG, GIF ou WEBP são permitidas'));
+}});
+
 // O portal tem que ser da empresa ANTES de o multer gravar o arquivo (senao sobra arquivo orfao em disco).
 const portalDaEmpresa = async (req, res, next) => {
   try {
@@ -59,6 +69,9 @@ router.put("/:id", ctrl.atualizarPortal);
 router.delete("/:id", ctrl.deletarPortal);
 router.get("/:id/preview", ctrl.previewPortal);
 router.post("/:id/logo", portalDaEmpresa, upload.single('logo'), assinaturaImagem, copyToPublic, ctrl.uploadLogo);
+router.delete("/:id/logo", ctrl.removerLogo);
+router.post("/:id/fundo", portalDaEmpresa, uploadFundo.single('fundo'), assinaturaImagem, copyToPublic, ctrl.uploadFundo);
+router.delete("/:id/fundo", ctrl.removerFundo);
 router.put("/:portalId/campanha", ctrl.vincularCampanha);
 router.post("/:id/whatsapp-preview", exigeRecurso("whatsapp"), ctrl.whatsappPreview);
 router.post("/:id/whatsapp-teste", exigeRecurso("whatsapp"), promocaoLimiter, ctrl.whatsappTeste);
