@@ -278,7 +278,7 @@ router.post("/", async (req, res) => {
       [insGw.insertId, req.empresa_id]
     );
 
-    // Todo equipamento novo ja nasce com o "Plano 60 minutos" gratis. Falha aqui nunca derruba o cadastro.
+    // Todo equipamento novo ja nasce com o "Plano 3 horas" (R$ 5,00). Falha aqui nunca derruba o cadastro.
     try {
       await criarPlanoPadraoEquipamento(db, req.empresa_id, insGw.insertId, dados.nome);
     } catch (errPlano) {

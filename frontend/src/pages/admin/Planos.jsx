@@ -14,8 +14,8 @@ export default function Planos() {
   const [form, setForm] = useState({
     nome: "",
     descricao: "",
-    duracao: 60,
-    valor: "2,00",
+    duracao: 180,
+    valor: "5,00",
     velocidade_download: 20,
     velocidade_upload: 10,
     mikrotik_id: "",
@@ -177,8 +177,8 @@ export default function Planos() {
             setForm({
               nome: "",
               descricao: "",
-              duracao: 60,
-              valor: "2,00",
+              duracao: 180,
+              valor: "5,00",
               velocidade_download: 20,
               velocidade_upload: 10,
               mikrotik_id: "",
