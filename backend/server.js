@@ -187,6 +187,10 @@ app.use("/api/public/campanha", leituraPortalLimiter, campanhasPublicRoutes);
 // Rota pública para login do portal Lead (sem auth)
 const { leadLogin, capturaPassiva, cadastroCliente } = require("./src/controllers/leadController");
 app.post("/api/lead-portal/login", cadastroPortalLimiter, somentePrimitivos, leadLogin);
+const celularPortal = require("./src/controllers/celularPortalController");
+app.get("/api/celular-portal/:id", leituraPortalLimiter, celularPortal.getConfig);
+app.post("/api/celular-portal/codigo", cadastroPortalLimiter, somentePrimitivos, celularPortal.enviarCodigo);
+app.post("/api/celular-portal/entrar", cadastroPortalLimiter, somentePrimitivos, celularPortal.entrar);
 app.post("/api/lead-portal/passivo", cadastroPortalLimiter, somentePrimitivos, capturaPassiva);
 app.post("/api/clientes/cadastro", cadastroPortalLimiter, somentePrimitivos, cadastroCliente);
 

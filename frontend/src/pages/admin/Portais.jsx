@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
 import useFiltroLista from "../../components/admin/FiltroLista";
+import CelularPortalConfig from "../../components/admin/CelularPortalConfig";
 
 export default function Portais() {
   const [portais, setPortais] = useState([]);
@@ -14,6 +15,7 @@ export default function Portais() {
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editando, setEditando] = useState(null);
+  const [configCelular, setConfigCelular] = useState(null);
   const FORM_NOVO = { tipo: "menu", nome: "", slug: "", descricao: "", html_content: "", url_redirect: "" };
   const [form, setForm] = useState(FORM_NOVO);
 
@@ -58,10 +60,19 @@ export default function Portais() {
         return;
       }
       const eraMenu = !editando && form.tipo === "menu";
+      const eraCelular = !editando && form.tipo === "celular";
       setShowModal(false);
       setEditando(null);
       setForm(FORM_NOVO);
       if (eraMenu && data.id) { navigate(`/admin/${empresaSlug}/portais/${data.id}/menu`); return; }
+      if (eraCelular && data.id) {
+        // Abre a configuração do portal recém-criado (lista já com ele)
+        const lista = await fetch("/api/portais", { headers: { Authorization: `Bearer ${token}` } }).then((r) => r.json()).catch(() => []);
+        setPortais(lista);
+        const novo = Array.isArray(lista) ? lista.find((x) => x.id === data.id) : null;
+        if (novo) setConfigCelular(novo);
+        return;
+      }
       carregarPortais();
     } catch (err) {
       alert("Erro ao salvar portal");
@@ -102,6 +113,7 @@ export default function Portais() {
       lead: { label: "Lead", cls: "bg-yellow-900/30 text-yellow-400 border-yellow-800/50" },
       lead_passivo: { label: "Lead (Sem Internet)", cls: "bg-orange-900/30 text-orange-400 border-orange-800/50" },
       voucher: { label: "Voucher", cls: "bg-purple-900/30 text-purple-400 border-purple-800/50" },
+      celular: { label: "Cadastro por celular", cls: "bg-emerald-900/30 text-emerald-400 border-emerald-800/50" },
       menu: { label: "Menu de portais", cls: "bg-blue-900/30 text-blue-400 border-blue-800/50" },
       custom: { label: "Custom", cls: "bg-orange-900/30 text-orange-400 border-orange-800/50" },
     };
@@ -142,11 +154,11 @@ export default function Portais() {
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
           <form onSubmit={handleSubmit} className="bg-[#1a1d27] border border-gray-800 rounded-xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-3">
             <h2 className="text-lg font-bold text-white">Novo portal</h2>
-            <div className="grid grid-cols-2 gap-2">
-              {[["menu", "Menu de portais", "Tela com botões que levam a outros portais"], ["custom", "HTML personalizado", "Você escreve a página"]].map(([k, t, d]) => (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {[["menu", "Menu de portais", "Tela com botões que levam a outros portais"], ["celular", "Cadastro por celular", "Pede o celular, com código no WhatsApp"], ["custom", "HTML personalizado", "Você escreve a página"]].map(([k, t, d]) => (
                 <button key={k} type="button" onClick={() => setForm({ ...form, tipo: k })} aria-pressed={form.tipo === k}
                   className={`text-left rounded-lg border p-3 cursor-pointer ${form.tipo === k ? "border-blue-500 bg-blue-500/10" : "border-gray-700"}`}>
-                  <span className="block text-sm font-semibold text-white">{t}{k === "menu" && <span className="ml-2 text-[10px] bg-teal-600 text-white rounded-full px-2 py-0.5">NOVO</span>}</span>
+                  <span className="block text-sm font-semibold text-white">{t}{(k === "menu" || k === "celular") && <span className="ml-2 text-[10px] bg-teal-600 text-white rounded-full px-2 py-0.5">NOVO</span>}</span>
                   <span className="block text-xs text-gray-500 mt-1">{d}</span>
                 </button>
               ))}
@@ -158,11 +170,15 @@ export default function Portais() {
               <label className="block text-sm text-gray-400">HTML da página<textarea rows={6} value={form.html_content} onChange={(e) => setForm({ ...form, html_content: e.target.value })} className="mt-1 w-full bg-[#0d1117] border border-gray-700 text-white rounded px-3 py-2 text-xs font-mono" /></label>
             )}
             <div className="flex gap-3 pt-2">
-              <button type="submit" className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-500 text-sm cursor-pointer">{form.tipo === "menu" ? "Criar e editar menu" : "Criar portal"}</button>
+              <button type="submit" className="flex-1 bg-blue-600 text-white py-2 rounded-lg hover:bg-blue-500 text-sm cursor-pointer">{form.tipo === "menu" ? "Criar e editar menu" : form.tipo === "celular" ? "Criar e configurar" : "Criar portal"}</button>
               <button type="button" onClick={() => setShowModal(false)} className="flex-1 bg-gray-700 text-gray-300 py-2 rounded-lg hover:bg-gray-600 text-sm cursor-pointer">Cancelar</button>
             </div>
           </form>
         </div>
+      )}
+
+      {configCelular && (
+        <CelularPortalConfig portal={configCelular} token={token} onClose={() => setConfigCelular(null)} onSalvo={() => { setConfigCelular(null); carregarPortais(); }} />
       )}
 
       {!loading && !planos.some(p => p.nome === 'LGPD') && (
@@ -232,7 +248,7 @@ export default function Portais() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-gray-800">
-                <button
+                {p.tipo !== "celular" && <button
                   onClick={async () => {
                     // Abre a aba no clique (antes do fetch): no celular o navegador bloqueia window.open depois de um await
                     const aba = window.open("", "_blank");
@@ -255,15 +271,15 @@ export default function Portais() {
                 >
                   <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                   Preview
-                </button>
+                </button>}
                 <button
-                  onClick={() => navigate(`/admin/${empresaSlug}/portais/${p.id}/${p.tipo === "menu" ? "menu" : "editor"}`)}
+                  onClick={() => (p.tipo === "celular" ? setConfigCelular(p) : navigate(`/admin/${empresaSlug}/portais/${p.id}/${p.tipo === "menu" ? "menu" : "editor"}`))}
                   className="flex flex-1 sm:flex-none items-center justify-center gap-1 px-3 py-2.5 sm:py-1.5 text-sm sm:text-xs text-purple-400 border border-purple-800/50 rounded hover:bg-purple-900/20 transition-colors cursor-pointer"
                 >
                   <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
-                  {p.tipo === "menu" ? "Editar menu" : "Editor Visual"}
+                  {p.tipo === "menu" ? "Editar menu" : p.tipo === "celular" ? "Configurar" : "Editor Visual"}
                 </button>
-                {(p.tipo === "custom" || p.tipo === "menu") && (
+                {(p.tipo === "custom" || p.tipo === "menu" || p.tipo === "celular") && (
                   <button onClick={() => handleRemover(p.id)} className="flex flex-1 sm:flex-none items-center justify-center px-3 py-2.5 sm:py-1.5 text-sm sm:text-xs text-red-400 border border-red-800/50 rounded hover:bg-red-900/20 cursor-pointer">Remover</button>
                 )}
               </div>

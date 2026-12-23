@@ -30,6 +30,7 @@ const Portais = carregar(() => import("./pages/admin/Portais"));
 const PortalEditor = carregar(() => import("./pages/admin/PortalEditor"));
 const MenuPortalEditor = carregar(() => import("./pages/admin/MenuPortalEditor"));
 const MenuPortal = carregar(() => import("./pages/public/MenuPortal"));
+const CadastroCelular = carregar(() => import("./pages/public/CadastroCelular"));
 const Leads = carregar(() => import("./pages/admin/Leads"));
 const ImportarClientes = carregar(() => import("./pages/admin/ImportarClientes"));
 const Integracoes = carregar(() => import("./pages/admin/Integracoes"));
@@ -126,6 +127,7 @@ function App() {
       <Route path="/lead" element={<CadastroLead />} />
       <Route path="/voucher" element={<Voucher />} />
       <Route path="/menu-portal" element={<MenuPortal />} />
+      <Route path="/cadastro-celular" element={<CadastroCelular />} />
       <Route path="/lead-passivo" element={<CadastroLeadPassivo />} />
       <Route path="/login-hotspot" element={<LoginHotspot />} />
       <Route path="/registro" element={<Registro />} />
