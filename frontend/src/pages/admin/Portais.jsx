@@ -248,6 +248,13 @@ export default function Portais() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-gray-800">
+                {p.tipo === "celular" && <button
+                  onClick={() => window.open(`/cadastro-celular?pid=${p.id}&empresa_id=${p.empresa_id}&preview=1`, "_blank")}
+                  className="flex flex-1 sm:flex-none items-center justify-center gap-1 px-3 py-2.5 sm:py-1.5 text-sm sm:text-xs text-blue-400 border border-blue-800/50 rounded hover:bg-blue-900/20 transition-colors cursor-pointer"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+                  Preview
+                </button>}
                 {p.tipo !== "celular" && <button
                   onClick={async () => {
                     // Abre a aba no clique (antes do fetch): no celular o navegador bloqueia window.open depois de um await
