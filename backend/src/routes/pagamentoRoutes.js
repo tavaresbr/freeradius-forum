@@ -15,7 +15,8 @@ const {
   listarTodosPagamentos,
   verificarStatusPagamento,
   proxyDeviceSession,
-  liberarPixTrial
+  liberarPixTrial,
+  retomarPagamento
 } = require("../controllers/pagamentoController");
 
 // Rotas públicas (captive portal)
@@ -31,6 +32,7 @@ router.post("/efi/webhook/:token/pix", require("../controllers/efiController").w
 router.post("/efi/notificacao/:token", express.urlencoded({ extended: false, limit: "10kb" }), require("../controllers/efiController").notificacaoCartao);
 router.all("/efi-lib/:alvo/*caminho", require("../controllers/efiController").proxyLib);
 router.get("/status", verificarStatusPagamento);
+router.get("/retomar", retomarPagamento);
 router.post("/pix-trial", liberarPixTrial);
 
 // Rotas protegidas (admin)

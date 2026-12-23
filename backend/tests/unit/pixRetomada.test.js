@@ -67,3 +67,46 @@ test('a busca so olha o mesmo MAC, plano, empresa e valor', async () => {
   assert.match(q.sql, /valor = \?/);
   assert.deepStrictEqual(q.params.slice(0, 4), [5, 9, MAC, 500]);
 });
+
+// ---- /api/pagamentos/retomar (volta da pagina de status do hotspot para o PIX) ----
+function montarRetomar({ linha = null, equipamento = { empresa_id: 5 }, colunaExiste = true } = {}) {
+  const db = criarDb(async (sql) => {
+    if (/INFORMATION_SCHEMA\.COLUMNS/.test(sql)) return [[{ n: colunaExiste ? 1 : 0 }]];
+    if (/SELECT empresa_id FROM mikrotiks/.test(sql)) return [equipamento ? [equipamento] : []];
+    if (/SELECT plano_id, cliente_id, portal_id, ip FROM pagamentos/.test(sql)) return [linha ? [linha] : []];
+    return undefined;
+  });
+  for (const k of Object.keys(require.cache)) if (k.startsWith(path.join(ROOT, 'src'))) delete require.cache[k];
+  return { db, mod: carregar('src/controllers/pagamentoController.js', { db }) };
+}
+const reqRetomar = (query) => criarReq({ query });
+
+test('retomar: PIX recente do aparelho => caminho do portal (sem credenciais)', async () => {
+  const { db, mod } = montarRetomar({ linha: { plano_id: 9, cliente_id: 77, portal_id: 4, ip: '10.5.50.2' } });
+  const res = criarRes();
+  await mod.retomarPagamento(reqRetomar({ mac: MAC, mikrotik_id: '3' }), res);
+  assert.match(res.body.caminho, /^\/pagamento\/9\?/);
+  const q = new URLSearchParams(res.body.caminho.split('?')[1]);
+  assert.strictEqual(q.get('cliente_id'), '77');
+  assert.strictEqual(q.get('portal_id'), '4');
+  assert.strictEqual(q.get('mikrotik_id'), '3');
+  assert.strictEqual(q.get('empresa_id'), '5');
+  assert.ok(!/password|senha|username|cpf/i.test(res.body.caminho));
+  const consulta = db.calls.find((c) => /SELECT plano_id, cliente_id/.test(c.sql));
+  assert.match(consulta.sql, /empresa_id = \?/);
+  assert.match(consulta.sql, /LOWER\(mac\) = LOWER\(\?\)/);
+  assert.strictEqual(consulta.params[0], 5);
+});
+
+test('retomar: sem PIX recente, MAC invalido, equipamento inexistente ou sem a migration => caminho nulo', async () => {
+  for (const cfg of [{}, { equipamento: null, linha: { plano_id: 9 } }, { colunaExiste: false, linha: { plano_id: 9 } }]) {
+    const { mod } = montarRetomar(cfg);
+    const res = criarRes();
+    await mod.retomarPagamento(reqRetomar({ mac: MAC, mikrotik_id: '3' }), res);
+    assert.strictEqual(res.body.caminho, null);
+  }
+  const { mod } = montarRetomar({ linha: { plano_id: 9 } });
+  const res = criarRes();
+  await mod.retomarPagamento(reqRetomar({ mac: 'lixo', mikrotik_id: '3' }), res);
+  assert.strictEqual(res.body.caminho, null);
+});

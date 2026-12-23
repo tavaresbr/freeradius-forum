@@ -15,7 +15,7 @@ const { bloqueiaPagamentoAlheio, MSG_PAGAMENTO_ALHEIO, planoEhInterno, macJaCone
 const { extrairCpfPagador, cpfCompativel, PAGADOR_DESCONHECIDO } = require("../utils/pagadorCpf");
 const { baseUrlPublica } = require("../utils/baseUrl");
 const { validarCPF } = require("../utils/cpf");
-const { normalizarMac, normalizarIp } = require("../utils/entradaSegura");
+const { normalizarMac, normalizarIp, normalizarId } = require("../utils/entradaSegura");
 const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
 const { tratarSessaoAtiva } = require("../utils/sessaoAtiva");
 const { resolverCupom, registrarUsoCupom, MSG_INVALIDO: MSG_CUPOM_INVALIDO } = require("../utils/cupons");
@@ -184,6 +184,39 @@ async function guardarPixGerado(pagId, copiaCola, qr) {
     console.warn("[gerarPagamento PIX] nao guardou o PIX:", err.message);
   }
 }
+
+// Volta do acesso gratis do PIX: a pagina de status do hotspot leva o cliente para /retomar, que pergunta aqui
+// para onde voltar. So devolve um caminho do portal (nunca credenciais): o PIX recente (aguardando ate 25 min,
+// ou aprovado ate 20 min) do MESMO aparelho (MAC), numa empresa que e' a do equipamento informado.
+exports.retomarPagamento = async (req, res) => {
+  try {
+    const mac = normalizarMac(req.query.mac);
+    const mikrotikId = normalizarId(req.query.mikrotik_id);
+    if (!mac || !mikrotikId) return res.json({ caminho: null });
+    if (!(await schemaCache.temColuna("pagamentos", "pix_copia_cola"))) return res.json({ caminho: null });
+    const [[mk]] = await db.query("SELECT empresa_id FROM mikrotiks WHERE id = ?", [mikrotikId]);
+    if (!mk) return res.json({ caminho: null });
+    const [[r]] = await db.query(
+      `SELECT plano_id, cliente_id, portal_id, ip FROM pagamentos
+        WHERE empresa_id = ? AND LOWER(mac) = LOWER(?) AND metodo_pagamento = 'pix' AND plano_id IS NOT NULL
+          AND mp_pagamento_id IS NOT NULL
+          AND ((status = 'approved' AND criado_em > DATE_SUB(NOW(), INTERVAL ? MINUTE))
+            OR (status = 'aguardando' AND pix_copia_cola IS NOT NULL AND criado_em > DATE_SUB(NOW(), INTERVAL ? MINUTE)))
+        ORDER BY (status = 'approved') DESC, id DESC LIMIT 1`,
+      [mk.empresa_id, mac, JANELA_PAGO_RETOMAR_MIN, JANELA_PIX_RETOMAR_MIN]
+    );
+    if (!r) return res.json({ caminho: null });
+    const q = new URLSearchParams({ mac, mikrotik_id: String(mikrotikId), empresa_id: String(mk.empresa_id) });
+    const ip = normalizarIp(r.ip);
+    if (ip) q.set("ip", ip);
+    if (r.cliente_id) q.set("cliente_id", String(r.cliente_id));
+    if (r.portal_id) q.set("portal_id", String(r.portal_id));
+    return res.json({ caminho: `/pagamento/${Number(r.plano_id)}?${q.toString()}` });
+  } catch (err) {
+    console.warn("[retomarPagamento]", err.message);
+    return res.json({ caminho: null });
+  }
+};
 
 exports.gerarPagamento = async (req, res) => {
   const { plano_id, mac, cpf, cliente_id, portal_id: portalIdInput, cupom } = req.body;

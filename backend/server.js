@@ -405,6 +405,11 @@ app.get("/api/hotspot-status/:mikrotikId", async (req, res) => {
     // Sem logo, sem SYSTEM_DOMAIN ou com qualquer erro, fica o icone de Wi-Fi.
     const iconeWifi = '<div class="icone"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></div>';
     let iconeHtml = iconeWifi;
+    // Acesso gratis do PIX: o cliente cai nesta pagina em vez de voltar ao pagamento. Com o dominio da plataforma
+    // a pagina leva (sozinha, 1 vez) para /retomar, que devolve o cliente ao PIX; sem dominio nao ha como.
+    const midRetomar = normalizarId(req.params.mikrotikId);
+    const dominioRetomar = normalizarHost(process.env.SYSTEM_DOMAIN || "").replace(/:\d+$/, "");
+    const urlRetomar = midRetomar && dominioRetomar ? `https://${dominioRetomar}/retomar?mikrotik_id=${midRetomar}&mac=$(mac)&ip=$(ip)` : "";
     try {
       const mid = normalizarId(req.params.mikrotikId);
       const dominio = normalizarHost(process.env.SYSTEM_DOMAIN || "").replace(/:\d+$/, "");
@@ -510,6 +515,20 @@ app.get("/api/hotspot-status/:mikrotikId", async (req, res) => {
       }
       return true;
     }
+    // Acesso gratis do PIX (usuario pixfree_...): leva o cliente de volta ao pagamento, 1 vez por aba.
+    var URL_RETOMAR = '${urlRetomar}';
+    function retomaPix() {
+      var u = '$(username)';
+      if (!URL_RETOMAR || u.indexOf('pixfree_') === -1) return;
+      var card = document.getElementById('retomar');
+      if (card) card.style.display = 'block';
+      try {
+        if (!window.sessionStorage.getItem('retomou_pix')) {
+          window.sessionStorage.setItem('retomou_pix', '1');
+          window.location.replace(URL_RETOMAR);
+        }
+      } catch (e) { /* sem storage: so o botao */ }
+    }
     // Mostra o usuario de forma amigavel: tira o prefixo e<empresa>_, formata telefone e mascara CPF.
     function ajustaUsuario() {
       var el = document.getElementById('usuario');
@@ -522,7 +541,7 @@ app.get("/api/hotspot-status/:mikrotikId", async (req, res) => {
     }
   </script>
 </head>
-<body onload="ajustaUsuario();$(if advert-pending == 'yes')openAdvert()$(endif)">
+<body onload="ajustaUsuario();retomaPix();$(if advert-pending == 'yes')openAdvert()$(endif)">
   <div class="card">
     <div class="hero">
       ${iconeHtml}
@@ -540,6 +559,10 @@ app.get("/api/hotspot-status/:mikrotikId", async (req, res) => {
     </div>
 
     <div class="corpo">
+      <div id="retomar" style="display:none;margin-bottom:14px;padding:14px;border-radius:14px;background:#12304f;border:1px solid #2f6fb5;text-align:center;">
+        <div style="font-size:13px;color:#cfe3fb;margin-bottom:10px;">Voc&ecirc; est&aacute; com internet liberada por alguns minutos. Volte para concluir o pagamento do PIX.</div>
+        <a href="${urlRetomar}" style="display:block;padding:12px;border-radius:12px;background:#1a5fd1;color:#fff;font-weight:700;text-decoration:none;">Voltar ao pagamento</a>
+      </div>
       $(if session-time-left)
       <div class="tempo">
         <div class="rotulo">Tempo restante</div>
