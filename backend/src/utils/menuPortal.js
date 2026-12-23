@@ -3,6 +3,9 @@
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const ICONES = ["presente", "cartao", "voucher", "usuario", "wifi", "estrela", "casa", "chave"];
 const MAX_BOTOES = 8;
+const { imagemFundoValida } = require("./celularPortal");
+// "padrao" = degradê das duas cores de sempre (cor_fundo_1/2); "cor" = cor sólida; "imagem" = upload do próprio sistema.
+const FUNDO_TIPOS = ["padrao", "cor", "imagem"];
 
 const texto = (v, max) => String(v == null ? "" : v).replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
 const cor = (v, padrao) => (typeof v === "string" && HEX.test(v) ? v : padrao);
@@ -36,6 +39,10 @@ function sanitizarMenu(cfg) {
       texto_rodape: texto(cfg.texto_rodape, 300),
       cor_fundo_1: cor(cfg.cor_fundo_1, "#0F2533"),
       cor_fundo_2: cor(cfg.cor_fundo_2, "#0B6BFF"),
+      fundo_tipo: FUNDO_TIPOS.includes(cfg.fundo_tipo) ? cfg.fundo_tipo : "padrao",
+      fundo_cor1: cor(cfg.fundo_cor1, "#0F2533"),
+      fundo_escurecer: Number.isInteger(cfg.fundo_escurecer) && cfg.fundo_escurecer >= 0 && cfg.fundo_escurecer <= 70 ? cfg.fundo_escurecer : 30,
+      ...(imagemFundoValida(cfg.fundo_imagem) ? { fundo_imagem: cfg.fundo_imagem } : {}),
       botoes,
     },
   };
@@ -53,4 +60,4 @@ function botoesPublicos(botoes, destinosPorId) {
   return saida;
 }
 
-module.exports = { sanitizarMenu, botoesPublicos, ICONES, MAX_BOTOES };
+module.exports = { FUNDO_TIPOS, sanitizarMenu, botoesPublicos, ICONES, MAX_BOTOES };

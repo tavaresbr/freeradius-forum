@@ -127,7 +127,10 @@ exports.atualizarPortal = async (req, res) => {
       try { configuracoesFinal = JSON.parse(configuracoesFinal); } catch (e) { /* mantem a string original */ }
     }
     if (portal.tipo === 'menu' && configuracoesFinal && typeof configuracoesFinal === 'object') {
-      const m = sanitizarMenu(configuracoesFinal);
+      // A imagem de fundo so muda pelo upload (POST/DELETE /:id/fundo): nunca vem do corpo do PUT.
+      let guardadaMenu = {};
+      try { guardadaMenu = JSON.parse(portal.configuracoes || '{}'); } catch (e) { /* sem imagem */ }
+      const m = sanitizarMenu({ ...configuracoesFinal, fundo_imagem: guardadaMenu.fundo_imagem });
       if (m.erro) return res.status(400).json({ error: m.erro, message: m.erro });
       const ids = [...new Set(m.config.botoes.map((b) => b.portal_destino_id))];
       if (ids.length) {
@@ -396,24 +399,27 @@ function apagarArquivoFundo(url) {
   if (!imagemFundoValida(url)) return;
   for (const pasta of PASTAS_UPLOAD) { try { fs.unlinkSync(path.join(pasta, path.basename(url))); } catch (e) { /* ja nao existe */ } }
 }
-async function portalCelular(req) {
-  const [[portal]] = await db.query("SELECT configuracoes FROM portais WHERE id = ? AND empresa_id = ? AND tipo = 'celular'", [req.params.id, req.empresa_id]);
+// Fundo so existe nos portais celular e menu; cada tipo tem o seu higienizador.
+async function portalComFundo(req) {
+  const [[portal]] = await db.query("SELECT configuracoes, tipo FROM portais WHERE id = ? AND empresa_id = ? AND tipo IN ('celular','menu')", [req.params.id, req.empresa_id]);
   if (!portal) return null;
   let config = {};
   try { config = JSON.parse(portal.configuracoes || '{}'); } catch (e) { /* padrao */ }
-  return config;
+  const sanitizar = portal.tipo === 'menu' ? (c) => sanitizarMenu(c).config || c : sanitizarConfigCelular;
+  return { config, sanitizar };
 }
 exports.uploadFundo = async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ message: "Nenhuma imagem enviada" });
-    const config = await portalCelular(req);
-    if (!config) { apagarArquivoFundo(`/uploads/logos/${req.file.filename}`); return res.status(404).json({ message: "Portal não encontrado" }); }
+    const alvo = await portalComFundo(req);
+    if (!alvo) { apagarArquivoFundo(`/uploads/logos/${req.file.filename}`); return res.status(404).json({ message: "Portal não encontrado" }); }
+    const { config, sanitizar } = alvo;
     const url = `/uploads/logos/${req.file.filename}`;
     if (!imagemFundoValida(url)) return res.status(400).json({ message: "Imagem inválida" });
     apagarArquivoFundo(config.fundo_imagem);
     config.fundo_imagem = url;
     config.fundo_tipo = 'imagem';
-    await db.query("UPDATE portais SET configuracoes = ? WHERE id = ? AND empresa_id = ?", [JSON.stringify(sanitizarConfigCelular(config)), req.params.id, req.empresa_id]);
+    await db.query("UPDATE portais SET configuracoes = ? WHERE id = ? AND empresa_id = ?", [JSON.stringify(sanitizar(config)), req.params.id, req.empresa_id]);
     res.json({ message: "Imagem de fundo enviada", fundo_imagem: url });
   } catch (err) {
     console.error("Erro no upload do fundo:", err.message);
@@ -441,12 +447,13 @@ exports.removerLogo = async (req, res) => {
 };
 exports.removerFundo = async (req, res) => {
   try {
-    const config = await portalCelular(req);
-    if (!config) return res.status(404).json({ message: "Portal não encontrado" });
+    const alvo = await portalComFundo(req);
+    if (!alvo) return res.status(404).json({ message: "Portal não encontrado" });
+    const { config, sanitizar } = alvo;
     apagarArquivoFundo(config.fundo_imagem);
     delete config.fundo_imagem;
     if (config.fundo_tipo === 'imagem') config.fundo_tipo = 'padrao';
-    await db.query("UPDATE portais SET configuracoes = ? WHERE id = ? AND empresa_id = ?", [JSON.stringify(sanitizarConfigCelular(config)), req.params.id, req.empresa_id]);
+    await db.query("UPDATE portais SET configuracoes = ? WHERE id = ? AND empresa_id = ?", [JSON.stringify(sanitizar(config)), req.params.id, req.empresa_id]);
     res.json({ message: "Imagem de fundo removida" });
   } catch (err) {
     console.error("Erro ao remover o fundo:", err.message);
@@ -538,6 +545,8 @@ exports.getPortalMenu = async (req, res) => {
     res.json({
       titulo: cfg.titulo || "Bem-vindo!", subtitulo: cfg.subtitulo || "", texto_rodape: cfg.texto_rodape || "",
       cor_fundo_1: cfg.cor_fundo_1, cor_fundo_2: cfg.cor_fundo_2, logo_url: portal.logo_url || "",
+      fundo_tipo: cfg.fundo_tipo, fundo_cor1: cfg.fundo_cor1, fundo_escurecer: cfg.fundo_escurecer,
+      fundo_imagem: imagemFundoValida(cfg.fundo_imagem) ? cfg.fundo_imagem : undefined,
       botoes: botoesPublicos(cfg.botoes, porId),
     });
   } catch (err) {
