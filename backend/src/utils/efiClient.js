@@ -260,7 +260,140 @@ const registrarWebhook = (cfg, url) =>
     headers: { "x-skip-mtls-checking": "true" },
   });
 
+// ---------- cartao (API Cobrancas) ----------
+// Outra API da Efí: mesmo Client ID/Secret da aplicacao (com a "API de Emissao de cobrancas" ativada), SEM
+// certificado. O payment_token e' gerado no navegador do cliente; o servidor nunca recebe o numero do cartao.
+// Doc: https://dev.efipay.com.br/docs/api-cobrancas/cartao/
+
+const URLS_COBRANCAS = {
+  producao: "https://cobrancas.api.efipay.com.br",
+  homologacao: "https://cobrancas-h.api.efipay.com.br",
+};
+const URL_TOKENIZADOR = "https://tokenizer.sejaefi.com.br";
+const PAYEE_CODE = /^[a-zA-Z0-9]{16,64}$/;
+const PAYMENT_TOKEN = /^[a-zA-Z0-9]{20,128}$/;
+const STATUS_CARTAO_PAGO = ["approved", "paid", "settled"];
+const STATUS_CARTAO_RECUSADO = ["unpaid", "canceled", "expired"];
+const ESTORNO_CARTAO = { refunded: "refunded", contested: "charged_back" };
+
+const baseCobrancas = (cfg) => (homologacao(cfg) ? URLS_COBRANCAS.homologacao : URLS_COBRANCAS.producao);
+
+/** Credenciais + identificador de conta presentes? (cartao nao usa certificado nem chave Pix) */
+function cartaoCompleto(cfg) {
+  return !!(cfg && cfg.client_id && cfg.client_secret && PAYEE_CODE.test(String(cfg.payee_code || "")));
+}
+
+/** A empresa cobra o CARTAO do portal pela Efí? */
+function cartaoAtivo(cfg) {
+  return cartaoCompleto(cfg) && String(cfg.cartao) === "1";
+}
+
+function mensagemCobrancas(err) {
+  const d = err.response?.data;
+  if (d && typeof d === "object") {
+    const desc = d.error_description;
+    const txt = (desc && typeof desc === "object" ? desc.message : desc) || d.message || d.error;
+    if (txt) return String(txt).slice(0, 200);
+  }
+  if (err.response?.status === 401) return "Client ID ou Client Secret da Efí inválidos (ou a API de Emissão de cobranças não está ativada na aplicação)";
+  return err.message || "Erro na Efí";
+}
+
+async function obterTokenCobrancas(cfg, { forcar = false } = {}) {
+  if (!cfg?.client_id || !cfg?.client_secret) throw new EfiError("Credenciais da Efí não configuradas");
+  const chave = `cob:${homologacao(cfg) ? "h" : "p"}:${cfg.client_id}`;
+  const guardado = tokens.get(chave);
+  if (!forcar && guardado && guardado.expira > Date.now()) return guardado.token;
+  try {
+    const r = await axios({
+      method: "post",
+      url: `${baseCobrancas(cfg)}/v1/authorize`,
+      data: { grant_type: "client_credentials" },
+      proxy: false,
+      timeout: 15000,
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${cfg.client_id}:${cfg.client_secret}`).toString("base64")}`,
+        "Content-Type": "application/json",
+      },
+    });
+    if (!r.data?.access_token) throw new EfiError("A Efí não devolveu o token de acesso");
+    const segundos = Number(r.data.expires_in) || 600;
+    tokens.set(chave, { token: r.data.access_token, expira: Date.now() + Math.max(30, segundos - 60) * 1000 });
+    return r.data.access_token;
+  } catch (err) {
+    if (err instanceof EfiError) throw err;
+    throw new EfiError(mensagemCobrancas(err), err.response?.status);
+  }
+}
+
+async function chamarCobrancas(cfg, method, caminho, data) {
+  for (let tentativa = 0; ; tentativa++) {
+    const token = await obterTokenCobrancas(cfg, { forcar: tentativa > 0 });
+    try {
+      const r = await axios({
+        method,
+        url: `${baseCobrancas(cfg)}${caminho}`,
+        data,
+        proxy: false,
+        timeout: 30000,
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      });
+      return r.data;
+    } catch (err) {
+      if (err.response?.status === 401 && tentativa === 0) continue;
+      throw new EfiError(mensagemCobrancas(err), err.response?.status);
+    }
+  }
+}
+
+const testarCartao = (cfg) => obterTokenCobrancas(cfg, { forcar: true });
+
+/**
+ * Cobranca de cartao a vista (One Step). `valorCentavos` inteiro. `titular` = dono do CARTAO.
+ * Devolve { id, status, motivo } (status da Efí: approved | waiting | unpaid ...).
+ */
+async function criarCobrancaCartao(cfg, { valorCentavos, descricao, referencia, paymentToken, titular, notificationUrl }) {
+  if (!PAYMENT_TOKEN.test(String(paymentToken || ""))) throw new EfiError("Dados do cartão inválidos", 400);
+  const tel = String(titular?.telefone || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
+  const email = String(titular?.email || "").trim();
+  const r = await chamarCobrancas(cfg, "post", "/v1/charge/one-step", {
+    items: [{ name: String(descricao || "Acesso Wi-Fi").replace(/[<>]/g, "").slice(0, 255) || "Acesso Wi-Fi", value: Math.round(Number(valorCentavos)), amount: 1 }],
+    metadata: { custom_id: referencia, ...(notificationUrl ? { notification_url: notificationUrl } : {}) },
+    payment: {
+      credit_card: {
+        customer: {
+          name: String(titular?.nome || "").slice(0, 255),
+          cpf: String(titular?.cpf || "").replace(/\D/g, ""),
+          ...(email.includes("@") ? { email: email.slice(0, 255) } : {}),
+          ...(/^[1-9]{2}9?\d{8}$/.test(tel) ? { phone_number: tel } : {}),
+        },
+        installments: 1,
+        payment_token: paymentToken,
+      },
+    },
+  });
+  const d = r?.data || r || {};
+  if (!d.charge_id) throw new EfiError("A Efí não devolveu a cobrança do cartão");
+  return { id: String(d.charge_id), status: String(d.status || ""), motivo: d.refusal?.reason ? String(d.refusal.reason).slice(0, 200) : null };
+}
+
+/** Le a cobranca de cartao na Efí: { charge_id, status, total (centavos), custom_id, reason }. */
+async function obterCobrancaCartao(cfg, chargeId) {
+  if (!/^\d{1,18}$/.test(String(chargeId || ""))) throw new EfiError("Cobrança inválida");
+  const r = await chamarCobrancas(cfg, "get", `/v1/charge/${chargeId}`);
+  return r?.data || null;
+}
+
+/** Eventos de uma notificacao (a Efí so manda o token; os dados vem desta consulta). */
+async function obterNotificacao(cfg, token) {
+  if (typeof token !== "string" || !/^[a-zA-Z0-9-]{10,80}$/.test(token)) throw new EfiError("Notificação inválida");
+  const r = await chamarCobrancas(cfg, "get", `/v1/notification/${token}`);
+  return Array.isArray(r?.data) ? r.data : [];
+}
+
 module.exports = {
   EfiError, URLS, TXID, homologacao, carregarConfig, carregarConfigEstrito, gravarConfig, completa, pixAtivo, obterOuCriarWebhookToken, empresaPorWebhookToken,
   certificadoValido, salvarCertificado, testar, gerarTxid, referenciaDe, criarCobrancaPix, obterCobranca, registrarWebhook,
+  URLS_COBRANCAS, URL_TOKENIZADOR, PAYEE_CODE, PAYMENT_TOKEN, STATUS_CARTAO_PAGO, STATUS_CARTAO_RECUSADO, ESTORNO_CARTAO,
+  cartaoCompleto, cartaoAtivo, testarCartao, criarCobrancaCartao, obterCobrancaCartao, obterNotificacao,
 };

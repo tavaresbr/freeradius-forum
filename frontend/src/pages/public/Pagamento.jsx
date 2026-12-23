@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { redirecionarHotspot, concluirJaConectado, limparCpf } from "../../utils/hotspotRedirect";
 import { atributosPortal, estiloPortal } from "../../utils/estiloPortal";
 import SessaoAtivaAviso from "../../components/public/SessaoAtivaAviso";
+import { gerarTokenEfi } from "../../utils/efiCartao";
 
 // O usuario do RADIUS e' separado por empresa (e<id>_<cpf>); o CPF e' a parte depois do prefixo.
 const cpfDoUsername = (u) => String(u || "").replace(/^e\d+_/, "");
@@ -60,7 +61,9 @@ export default function Pagamento() {
   const [fingerprintStatus, setFingerprintStatus] = useState("loading");
   // Cartao pelo Asaas: sem fingerprint do Mercado Pago; o titular informa CEP e numero do endereco.
   const cartaoAsaas = plano?.cartao_provider === "asaas";
-  const fpStatus = cartaoAsaas ? "ready" : fingerprintStatus;
+  // Cartao pela Efí: o navegador troca o cartao por um token (biblioteca da Efí); o servidor nao recebe o numero.
+  const cartaoEfi = plano?.cartao_provider === "efi";
+  const fpStatus = cartaoAsaas || cartaoEfi ? "ready" : fingerprintStatus;
 
   // PIX trial (acesso free 5min ao copiar PIX)
   const [trialLiberado, setTrialLiberado] = useState(false);
@@ -408,7 +411,7 @@ export default function Pagamento() {
     // Safety net: nao deixa submeter sem fingerprint.
     // A UI ja esconde o form quando fingerprintStatus !== "ready", mas se
     // algo escapar (ex: usuario com extensao bloqueadora), rejeita aqui.
-    if (!cartaoAsaas && (fingerprintStatus !== "ready" || !window.MP_DEVICE_SESSION_ID)) {
+    if (!cartaoAsaas && !cartaoEfi && (fingerprintStatus !== "ready" || !window.MP_DEVICE_SESSION_ID)) {
       setCartaoErro("Ambiente seguro ainda nao carregou. Aguarde alguns segundos e tente novamente.");
       return;
     }
@@ -442,15 +445,34 @@ export default function Pagamento() {
     // pro antifraude do MP.
     const deviceSessionId = (typeof window !== "undefined" && window.MP_DEVICE_SESSION_ID) || null;
     try {
+      // Efí: gera o payment_token aqui no navegador; numero, validade e CVV nao vao para o nosso servidor.
+      let tokenEfi = null;
+      if (cartaoEfi) {
+        try {
+          tokenEfi = await gerarTokenEfi({
+            conta: plano?.efi_cartao?.conta,
+            ambiente: plano?.efi_cartao?.ambiente,
+            numero: numeroDigits,
+            cvv: cvvD,
+            mes: expMonth,
+            ano: `20${expYearShort}`,
+            nome: nomeT,
+            cpf: cpfDigits,
+          });
+        } catch (errToken) {
+          setCartaoErro(errToken?.message || "Nao foi possivel validar o cartao. Confira os dados e tente novamente.");
+          setCartaoStatus("idle");
+          return;
+        }
+      }
       const res = await fetch("/api/pagamentos/gerar-cartao", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          card_number: numeroDigits,
+          ...(cartaoEfi
+            ? { payment_token: tokenEfi }
+            : { card_number: numeroDigits, expiration_month: expMonth, expiration_year: expYearShort, security_code: cvvD }),
           cardholder_name: nomeT,
-          expiration_month: expMonth,
-          expiration_year: expYearShort,
-          security_code: cvvD,
           identification_number: cpfDigits,
           plano_id: id,
           cupom: cupomAplicado ? cupomAplicado.codigo : undefined,

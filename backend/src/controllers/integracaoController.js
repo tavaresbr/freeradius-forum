@@ -56,7 +56,8 @@ async function asaasConfigurado(empresaId) {
 async function efiConfigurado(empresaId) {
   try {
     const e = require("../utils/efiClient");
-    return e.pixAtivo(await e.carregarConfig(empresaId));
+    const cfg = await e.carregarConfig(empresaId);
+    return e.pixAtivo(cfg) || e.cartaoAtivo(cfg);
   } catch {
     return false;
   }

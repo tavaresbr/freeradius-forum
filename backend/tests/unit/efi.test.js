@@ -104,7 +104,8 @@ function montarWebhook({ dono = { empresaId: 3, cfg: CFG }, pagamento = { id: 7 
   const mod = carregar('src/controllers/efiController.js', {
     db,
     extras: {
-      'src/utils/efiClient.js': { TXID: /^[a-zA-Z0-9]{26,35}$/, empresaPorWebhookToken: async () => dono },
+      'src/utils/efiClient.js': { TXID: /^[a-zA-Z0-9]{26,35}$/, empresaPorWebhookToken: async () => dono,
+        URLS_COBRANCAS: { producao: 'https://c', homologacao: 'https://ch' }, URL_TOKENIZADOR: 'https://t', PAYEE_CODE: /^x$/ },
       'src/services/efiPagamento.js': { confirmarPagamentoEfi: async (id) => { estado.confirmados.push(id); return 'approved'; } },
     },
   });
