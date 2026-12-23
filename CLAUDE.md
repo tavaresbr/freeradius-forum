@@ -2121,6 +2121,12 @@ Menu "WhatsApp" logo abaixo de Dashboard (`/admin/:slug/atendimento`, `Atendimen
 
 ---
 
+## Transferir equipamento para outra empresa (dono da plataforma)
+
+Botao **Transferir** na linha do equipamento (so `donoPlataforma`; `TransferirEquipamento.jsx`, lista as empresas ativas de `GET /api/empresas`, menos a atual). API `POST /api/mikrotiks/:id/transferir {empresa_destino_id, portal_id?}` (`exigeDonoPlataforma` na propria rota; a origem e' sempre a empresa do tenant; `utils/transferirEquipamento.js`). Vale o limite de equipamentos do plano do DESTINO (`criarComLimite`, 403). **Vai junto:** `mikrotiks.empresa_id`, o NAS (`nas.empresa_id`, sem reiniciar o FreeRADIUS), o peer da VPN quando o IP do equipamento e' o de um peer da origem (melhor esforco, via wg-easy) e um "Plano 60 minutos" gratis novo no destino. **Zerado/desvinculado:** `portal_id` (o destino escolhe outro em Editar), planos da origem presos ao equipamento ficam sem equipamento e os vouchers DISPONIVEIS dele sao cancelados. **Fica na origem:** leads, pagamentos, `connection_logs` (Marco Civil) e `radacct`. Limite conhecido: as telas que resolvem a empresa pelo NAS-IP (Logs de sessoes, Sessoes) passam a atribuir ao DESTINO tambem as sessoes antigas desse IP no `radacct`. Auditoria `equipamento.transferir` e linha em `empresa_historico` nas duas empresas. Sem migration. Teste: `backend/tests/unit/transferirEquipamento.test.js`. Nao validado contra MySQL/wg-easy reais.
+
+---
+
 ## Trilha de ativacao de equipamento (tela Equipamentos)
 
 Checklist por equipamento, 100% derivado (sem migration): cadastrado, conectividade (teste ao vivo do front), RADIUS (`nas.nasname = mikrotiks.ip`), hotspot (`end_hotspot`; Omada/UniFi/Grandstream = etapa `manual` com link ao tutorial), portal (`portal_id`), plano (ativo do equipamento ou sem equipamento) e primeira conexao (`radacct` por `nasipaddress`; `radpostauth` nao tem NAS). UniFi nao usa RADIUS (`na`). API: `GET /api/mikrotiks/trilha` (permissao `mikrotiks`, 3 consultas agregadas por empresa, sem RouterOS; tabela ausente vira etapa `desconhecido`; devolve tambem `usuarios_ativos` por equipamento, que antes vinha vazio). Codigo: `backend/src/utils/trilhaAtivacao.js`, `frontend/src/components/admin/TrilhaAtivacao.jsx` (painel de resumo + botao "Trilha n/7"/"Ativo" por linha; equipamento novo abre a propria trilha). Teste: `backend/tests/unit/trilhaAtivacao.test.js`. Nao testado contra MySQL/MikroTik reais.

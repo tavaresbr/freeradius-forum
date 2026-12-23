@@ -23,6 +23,8 @@ const { trilhaDaEmpresa } = require("../utils/trilhaAtivacao");
 const { criarPlanoPadraoEquipamento } = require("../utils/empresaSetup");
 const { ipGatewayValido, controllerPermitido, normalizar: normalizarIp } = require("../utils/destinoGateway");
 const { temColuna } = require("../utils/schemaCache");
+const exigeDonoPlataforma = require("../middleware/exigeDonoPlataforma");
+const { transferirEquipamento } = require("../utils/transferirEquipamento");
 const { normalizarHost } = require("../utils/entradaSegura");
 
 // Dominio da plataforma para o walled garden e as URLs que o roteador baixa: SYSTEM_DOMAIN do .env; so cai no
@@ -567,6 +569,23 @@ router.post("/:id/sincronizar-aps", async (req, res) => {
 
 // Deletar Mikrotik
 // Deletar Mikrotik e correspondente na tabela NAS
+// Transferir o equipamento para outra empresa cadastrada (so o dono da plataforma; ver utils/transferirEquipamento).
+router.post("/:id/transferir", exigeDonoPlataforma, async (req, res) => {
+  const mikrotikId = parseInt(req.params.id, 10);
+  const destinoId = parseInt(req.body?.empresa_destino_id, 10);
+  const portal = req.body?.portal_id == null || req.body.portal_id === "" ? null : parseInt(req.body.portal_id, 10);
+  if (!Number.isInteger(mikrotikId)) return res.status(400).json({ message: "Equipamento inválido." });
+  if (portal !== null && !Number.isInteger(portal)) return res.status(400).json({ message: "Portal inválido." });
+  try {
+    const r = await transferirEquipamento({ mikrotikId, origemId: req.empresa_id, destinoId, portalDestinoId: portal, adminId: req.user?.id });
+    if (!r.ok) return res.status(r.status).json({ message: r.mensagem });
+    res.json({ success: true, ...r.resumo });
+  } catch (err) {
+    console.error("[transferir-equipamento] erro:", err.message);
+    res.status(500).json({ message: "Não foi possível transferir o equipamento." });
+  }
+});
+
 router.delete("/:id", async (req, res) => {
   const { id } = req.params;
 
