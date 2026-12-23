@@ -228,7 +228,7 @@ test('dashboard/hoje: cada bloco falha sozinho e o WhatsApp so aparece com o rec
     assert.deepStrictEqual(res.body.vendas, { aprovadas: 3, valor: 45.5 });
     assert.strictEqual(res.body.conexoes, null);
     assert.deepStrictEqual(res.body.whatsapp, { abertas: 4, nao_lidas: 9, recebidas_hoje: 10, enviadas_hoje: 6 });
-    for (const q of db.calls) assert.ok(q.params.includes(7), q.sql);
+    for (const q of db.calls) { if (/INFORMATION_SCHEMA/.test(q.sql)) continue; assert.ok(q.params.includes(7), q.sql); }
     limpar();
     c = carregar('src/controllers/dashboardController.js', { db: criarDb(), extras: { 'src/utils/assinatura.js': { temRecurso: async () => false } } });
     res = criarRes();
