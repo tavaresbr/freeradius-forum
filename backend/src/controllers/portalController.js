@@ -345,7 +345,9 @@ exports.previewPortal = async (req, res) => {
     }
 
     if (portal.url_redirect) {
-      return res.redirect(portal.url_redirect + "?mac=AA:BB:CC:DD:EE:FF&ip=192.168.1.100&preview=1&empresa_id=" + req.empresa_id);
+      // url_redirect do menu/celular ja tem "?pid=<id>": o separador tem que ser "&" (senao o pid vira "5?mac=...").
+      const sep = portal.url_redirect.includes("?") ? "&" : "?";
+      return res.redirect(portal.url_redirect + sep + "mac=AA:BB:CC:DD:EE:FF&ip=192.168.1.100&preview=1&empresa_id=" + req.empresa_id);
     }
 
     res.status(400).json({ message: "Portal sem conteúdo para preview" });
