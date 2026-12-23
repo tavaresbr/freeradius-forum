@@ -2306,4 +2306,4 @@ Portal que pede o número do celular (e o nome, se a empresa quiser). Criado em 
 
 - **Dependencias (2026-12-23):** `npm audit fix` no backend (mysql2 3.27, axios 1.23 via override, semver) e no frontend (axios) zerou os avisos de `npm audit --omit=dev`; so os `package-lock.json` mudam. Rodar `npm ci` em backend e frontend no servidor. Testes `sessaoAtiva` e `dashboard/hoje` ajustados para ignorar a sonda de INFORMATION_SCHEMA do #343.
 
-- **Novo plano (tela Planos):** o formulario "+ Novo Plano" ja abre com padrao 20 Mbps de download, 10 Mbps de upload e R$ 2,00 (`Planos.jsx`, estado inicial e botao); "Copiar" continua herdando do plano copiado. Nao muda o "Plano 60 minutos" gratis criado automaticamente por equipamento (`empresaSetup`).
+- **Novo plano (tela Planos):** o formulario "+ Novo Plano" ja abre com padrao 60 minutos de duração, 20 Mbps de download, 10 Mbps de upload e R$ 2,00 (`Planos.jsx`, estado inicial e botao); "Copiar" continua herdando do plano copiado. Nao muda o "Plano 60 minutos" gratis criado automaticamente por equipamento (`empresaSetup`).

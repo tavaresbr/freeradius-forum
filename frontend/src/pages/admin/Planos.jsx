@@ -14,7 +14,7 @@ export default function Planos() {
   const [form, setForm] = useState({
     nome: "",
     descricao: "",
-    duracao: 1,
+    duracao: 60,
     valor: "2,00",
     velocidade_download: 20,
     velocidade_upload: 10,
@@ -177,7 +177,7 @@ export default function Planos() {
             setForm({
               nome: "",
               descricao: "",
-              duracao: 1,
+              duracao: 60,
               valor: "2,00",
               velocidade_download: 20,
               velocidade_upload: 10,
