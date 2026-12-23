@@ -6,6 +6,7 @@ const { motivoCampanhaInutilizavel } = require("../utils/campanhaAtiva");
 const { DEFAULT_WHATSAPP_TEMPLATE } = require("../constants/whatsappDefaults");
 const { normalizarCampos } = require("../utils/camposPortal");
 const { sanitizarMenu, botoesPublicos } = require("../utils/menuPortal");
+const { sanitizarConfig: sanitizarConfigCelular } = require("../utils/celularPortal");
 
 exports.listarPortais = async (req, res) => {
   try {
@@ -31,7 +32,7 @@ exports.criarPortal = async (req, res) => {
     template_id, custom_css, logo_url, cor_primaria, cor_fundo,
     campos_cadastro, mostrar_planos, mostrar_lgpd
   } = req.body;
-  const tipoNovo = req.body.tipo === "menu" ? "menu" : "custom";
+  const tipoNovo = ["menu", "celular"].includes(req.body.tipo) ? req.body.tipo : "custom";
   if (!nome || !slug) return res.status(400).json({ message: "Nome e slug são obrigatórios" });
   if (url_redirect && !urlPortalSegura(String(url_redirect))) {
     return res.status(400).json({ message: "URL de redirecionamento inválida (use http:// ou https://)" });
@@ -76,6 +77,13 @@ exports.criarPortal = async (req, res) => {
           await db.execute(
             "UPDATE portais SET url_redirect = ?, configuracoes = ? WHERE id = ? AND empresa_id = ?",
             [`/menu-portal?pid=${ins.insertId}`, JSON.stringify(sanitizarMenu({ botoes: [] }).config), ins.insertId, req.empresa_id]
+          );
+        }
+        // Cadastro por celular: endereço próprio (leva o id) e configuração padrão (código por WhatsApp ligado).
+        if (tipoNovo === "celular") {
+          await db.execute(
+            "UPDATE portais SET url_redirect = ?, configuracoes = ? WHERE id = ? AND empresa_id = ?",
+            [`/cadastro-celular?pid=${ins.insertId}`, JSON.stringify(sanitizarConfigCelular({})), ins.insertId, req.empresa_id]
           );
         }
         return ins.insertId; },
@@ -131,6 +139,9 @@ exports.atualizarPortal = async (req, res) => {
       }
       configuracoesFinal = m.config;
     }
+    if (portal.tipo === 'celular' && configuracoesFinal && typeof configuracoesFinal === 'object') {
+      configuracoesFinal = sanitizarConfigCelular(configuracoesFinal);
+    }
     if (configuracoesFinal && typeof configuracoesFinal === 'object' && configuracoesFinal.campos !== undefined) {
       configuracoesFinal = { ...configuracoesFinal, campos: normalizarCampos(configuracoesFinal.campos) };
     }
@@ -166,7 +177,7 @@ exports.atualizarPortal = async (req, res) => {
         nome || portal.nome,
         descricao ?? portal.descricao,
         finalHtml,
-        portal.tipo === 'menu' ? portal.url_redirect : (url_redirect ?? portal.url_redirect),
+        (portal.tipo === 'menu' || portal.tipo === 'celular') ? portal.url_redirect : (url_redirect ?? portal.url_redirect),
         template_id !== undefined ? (template_id || null) : portal.template_id,
         custom_css !== undefined ? custom_css : portal.custom_css,
         logo_url !== undefined ? logo_url : portal.logo_url,
@@ -291,7 +302,7 @@ exports.deletarPortal = async (req, res) => {
   try {
     const [[portal]] = await db.query("SELECT tipo FROM portais WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
     if (!portal) return res.status(404).json({ message: "Portal não encontrado" });
-    if (portal.tipo !== "custom" && portal.tipo !== "menu") return res.status(400).json({ message: "Não é possível remover portais built-in" });
+    if (!["custom", "menu", "celular"].includes(portal.tipo)) return res.status(400).json({ message: "Não é possível remover portais built-in" });
 
     await db.execute("UPDATE mikrotiks SET portal_id = NULL WHERE portal_id = ? AND empresa_id = ?", [id, req.empresa_id]);
     await db.execute("DELETE FROM portais WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
