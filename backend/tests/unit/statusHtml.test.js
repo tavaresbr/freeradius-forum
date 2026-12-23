@@ -33,3 +33,13 @@ test('logo: so caminho /uploads/logos/<arquivo> da propria empresa vira <img> (s
   assert.ok(rx.test('/uploads/logos/empresa-1-logo-123.png'));
   for (const ruim of ['//evil.com/x.png', '/uploads/logos/../../x', 'https://x/y.png', '/uploads/logos/a b.png', '/uploads/logos/"onerror=x']) assert.ok(!rx.test(ruim), ruim);
 });
+
+test('acesso gratis do PIX: a pagina de status leva o cliente de volta ao pagamento (1 vez) e tem botao', () => {
+  assert.match(tpl, /function retomaPix\(\)/);
+  assert.match(tpl, /indexOf\('pixfree_'\) === -1/); // so para o usuario do acesso temporario
+  assert.match(tpl, /sessionStorage\.getItem\('retomou_pix'\)/); // sem laco: so 1 vez por aba
+  assert.match(tpl, /onload="ajustaUsuario\(\);retomaPix\(\);/);
+  assert.ok(tpl.includes('id="retomar"'));
+  assert.ok(tpl.includes('${urlRetomar}'));
+  assert.match(src, /\/retomar\?mikrotik_id=\$\{midRetomar\}&mac=\$\(mac\)&ip=\$\(ip\)/);
+});

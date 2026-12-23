@@ -67,6 +67,7 @@ const AtualizarSistema = carregar(() => import("./pages/super/AtualizarSistema")
 const PublicarAtualizacao = carregar(() => import("./pages/super/PublicarAtualizacao"));
 
 const PlanosCliente = carregar(() => import("./pages/public/PlanosCliente"));
+const RetomarPagamento = carregar(() => import("./pages/public/RetomarPagamento"));
 const Pagamento = carregar(() => import("./pages/public/Pagamento"));
 const LgpdAuto = carregar(() => import("./pages/public/LgpdAuto"));
 const CadastroLGPD = carregar(() => import("./pages/public/CadastroLGPD"));
@@ -123,6 +124,7 @@ function App() {
       <Route path="/cadastro-cliente" element={<CadastroCliente />} />
       <Route path="/planos-cliente" element={<PlanosCliente />} />
       <Route path="/pagamento/:id" element={<Pagamento />} />
+      <Route path="/retomar" element={<RetomarPagamento />} />
       <Route path="/lgpd" element={<LgpdAuto />} />
       <Route path="/cadastro" element={<CadastroLGPD />} />
       <Route path="/lead" element={<CadastroLead />} />
