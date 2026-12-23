@@ -1,69 +1,80 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate, useParams } from "react-router-dom";
 import { useAuth } from "./contexts/AuthContext";
 import SeoRota from "./components/SeoRota";
 import IconesSite from "./components/IconesSite";
-import Login from "./pages/admin/Login";
-import Dashboard from "./pages/admin/Dashboard";
-import Mikrotiks from "./pages/admin/Mikrotiks";
-import Planos from "./pages/admin/Planos";
-import Configuracoes from "./pages/admin/Configuracoes";
-import Pagamentos from "./pages/admin/Pagamentos";
-import UsuariosRadius from "./pages/admin/UsuariosRadius";
-import LgpdCadastros from "./pages/admin/LgpdCadastros";
-import Sessoes from "./pages/admin/Sessoes";
-import SessoesLog from "./pages/admin/SessoesLog";
-import Logs from "./pages/admin/Logs";
-import Usuarios from "./pages/admin/Usuarios";
-import Wireguard from "./pages/admin/Wireguard";
-import Portais from "./pages/admin/Portais";
-import PortalEditor from "./pages/admin/PortalEditor";
-import MenuPortalEditor from "./pages/admin/MenuPortalEditor";
-import MenuPortal from "./pages/public/MenuPortal";
-import Leads from "./pages/admin/Leads";
-import ImportarClientes from "./pages/admin/ImportarClientes";
-import Integracoes from "./pages/admin/Integracoes";
-import DominioProprio from "./pages/admin/DominioProprio";
-import IntegracaoSgp from "./pages/admin/IntegracaoSgp";
-import IntegracaoMercadoPago from "./pages/admin/IntegracaoMercadoPago";
-import IntegracaoAsaas from "./pages/admin/IntegracaoAsaas";
-import Compliance from "./pages/admin/Compliance";
-import EmpresasAdmin from "./pages/admin/EmpresasAdmin";
-import Assinatura from "./pages/admin/Assinatura";
-import PlanosSaas from "./pages/admin/PlanosSaas";
-import IdentidadePlataforma from "./pages/admin/IdentidadePlataforma";
-import GruposPermissao from "./pages/admin/GruposPermissao";
-import WhatsApp from "./pages/admin/WhatsApp";
-import WhatsAppHub from "./pages/admin/WhatsAppHub";
-import Auditoria from "./pages/admin/Auditoria";
-import Cupons from "./pages/admin/Cupons";
-import Vouchers from "./pages/admin/Vouchers";
-import Voucher from "./pages/public/Voucher";
-import Campanhas from "./pages/admin/Campanhas";
-import TutorialOmada from "./pages/admin/TutorialOmada";
-import TutorialGrandstream from "./pages/admin/TutorialGrandstream";
-import TutorialIntelbras from "./pages/admin/TutorialIntelbras";
-import TutorialUnifi from "./pages/admin/TutorialUnifi";
-import ComecePorAqui from "./pages/admin/ComecePorAqui";
-import CampanhaEditor from "./pages/admin/CampanhaEditor";
-import Empresas from "./pages/super/Empresas";
-import EmpresaPainel from "./pages/super/EmpresaPainel";
-import SuperDashboard from "./pages/super/SuperDashboard";
-import Backups from "./pages/super/Backups";
-import UsoIA from "./pages/super/UsoIA";
-import AtualizarSistema from "./pages/super/AtualizarSistema";
-import PublicarAtualizacao from "./pages/super/PublicarAtualizacao";
 
-import PlanosCliente from "./pages/public/PlanosCliente";
-import Pagamento from "./pages/public/Pagamento";
-import LgpdAuto from "./pages/public/LgpdAuto";
-import CadastroLGPD from "./pages/public/CadastroLGPD";
-import CadastroLead from "./pages/public/CadastroLead";
-import CadastroLeadPassivo from "./pages/public/CadastroLeadPassivo";
-import CadastroCliente from "./pages/public/CadastroCliente";
-import Registro from "./pages/public/Registro";
-import CampanhaPlayer from "./pages/public/CampanhaPlayer";
-import LoginHotspot from "./pages/public/LoginHotspot";
-import ApexHome from "./pages/public/ApexHome";
+// Cada página vira um arquivo separado, baixado só quando a rota é aberta (o portal do cliente não baixa o painel).
+// Depois de uma atualização do sistema os arquivos antigos somem: se a página não carregar, recarrega UMA vez para pegar a versão nova.
+const carregar = (importar) => lazy(() => importar().then((m) => { sessionStorage.removeItem("chunk_recarregado"); return m; }).catch((erro) => {
+  const chave = "chunk_recarregado";
+  if (!sessionStorage.getItem(chave)) { sessionStorage.setItem(chave, "1"); window.location.reload(); return new Promise(() => {}); }
+  sessionStorage.removeItem(chave);
+  throw erro;
+}));
+
+const Login = carregar(() => import("./pages/admin/Login"));
+const Dashboard = carregar(() => import("./pages/admin/Dashboard"));
+const Mikrotiks = carregar(() => import("./pages/admin/Mikrotiks"));
+const Planos = carregar(() => import("./pages/admin/Planos"));
+const Configuracoes = carregar(() => import("./pages/admin/Configuracoes"));
+const Pagamentos = carregar(() => import("./pages/admin/Pagamentos"));
+const UsuariosRadius = carregar(() => import("./pages/admin/UsuariosRadius"));
+const LgpdCadastros = carregar(() => import("./pages/admin/LgpdCadastros"));
+const Sessoes = carregar(() => import("./pages/admin/Sessoes"));
+const SessoesLog = carregar(() => import("./pages/admin/SessoesLog"));
+const Logs = carregar(() => import("./pages/admin/Logs"));
+const Usuarios = carregar(() => import("./pages/admin/Usuarios"));
+const Wireguard = carregar(() => import("./pages/admin/Wireguard"));
+const Portais = carregar(() => import("./pages/admin/Portais"));
+const PortalEditor = carregar(() => import("./pages/admin/PortalEditor"));
+const MenuPortalEditor = carregar(() => import("./pages/admin/MenuPortalEditor"));
+const MenuPortal = carregar(() => import("./pages/public/MenuPortal"));
+const Leads = carregar(() => import("./pages/admin/Leads"));
+const ImportarClientes = carregar(() => import("./pages/admin/ImportarClientes"));
+const Integracoes = carregar(() => import("./pages/admin/Integracoes"));
+const DominioProprio = carregar(() => import("./pages/admin/DominioProprio"));
+const IntegracaoSgp = carregar(() => import("./pages/admin/IntegracaoSgp"));
+const IntegracaoMercadoPago = carregar(() => import("./pages/admin/IntegracaoMercadoPago"));
+const IntegracaoAsaas = carregar(() => import("./pages/admin/IntegracaoAsaas"));
+const Compliance = carregar(() => import("./pages/admin/Compliance"));
+const EmpresasAdmin = carregar(() => import("./pages/admin/EmpresasAdmin"));
+const Assinatura = carregar(() => import("./pages/admin/Assinatura"));
+const PlanosSaas = carregar(() => import("./pages/admin/PlanosSaas"));
+const IdentidadePlataforma = carregar(() => import("./pages/admin/IdentidadePlataforma"));
+const GruposPermissao = carregar(() => import("./pages/admin/GruposPermissao"));
+const WhatsApp = carregar(() => import("./pages/admin/WhatsApp"));
+const WhatsAppHub = carregar(() => import("./pages/admin/WhatsAppHub"));
+const Auditoria = carregar(() => import("./pages/admin/Auditoria"));
+const Cupons = carregar(() => import("./pages/admin/Cupons"));
+const Vouchers = carregar(() => import("./pages/admin/Vouchers"));
+const Voucher = carregar(() => import("./pages/public/Voucher"));
+const Campanhas = carregar(() => import("./pages/admin/Campanhas"));
+const TutorialOmada = carregar(() => import("./pages/admin/TutorialOmada"));
+const TutorialGrandstream = carregar(() => import("./pages/admin/TutorialGrandstream"));
+const TutorialIntelbras = carregar(() => import("./pages/admin/TutorialIntelbras"));
+const TutorialUnifi = carregar(() => import("./pages/admin/TutorialUnifi"));
+const ComecePorAqui = carregar(() => import("./pages/admin/ComecePorAqui"));
+const CampanhaEditor = carregar(() => import("./pages/admin/CampanhaEditor"));
+const Empresas = carregar(() => import("./pages/super/Empresas"));
+const EmpresaPainel = carregar(() => import("./pages/super/EmpresaPainel"));
+const SuperDashboard = carregar(() => import("./pages/super/SuperDashboard"));
+const Backups = carregar(() => import("./pages/super/Backups"));
+const UsoIA = carregar(() => import("./pages/super/UsoIA"));
+const AtualizarSistema = carregar(() => import("./pages/super/AtualizarSistema"));
+const PublicarAtualizacao = carregar(() => import("./pages/super/PublicarAtualizacao"));
+
+const PlanosCliente = carregar(() => import("./pages/public/PlanosCliente"));
+const Pagamento = carregar(() => import("./pages/public/Pagamento"));
+const LgpdAuto = carregar(() => import("./pages/public/LgpdAuto"));
+const CadastroLGPD = carregar(() => import("./pages/public/CadastroLGPD"));
+const CadastroLead = carregar(() => import("./pages/public/CadastroLead"));
+const CadastroLeadPassivo = carregar(() => import("./pages/public/CadastroLeadPassivo"));
+const CadastroCliente = carregar(() => import("./pages/public/CadastroCliente"));
+const Registro = carregar(() => import("./pages/public/Registro"));
+const CampanhaPlayer = carregar(() => import("./pages/public/CampanhaPlayer"));
+const LoginHotspot = carregar(() => import("./pages/public/LoginHotspot"));
+const ApexHome = carregar(() => import("./pages/public/ApexHome"));
 
 // Componente de proteção
 const RotaPrivada = ({ children }) => {
@@ -101,6 +112,7 @@ function App() {
     <>
     <SeoRota />
     <IconesSite />
+    <Suspense fallback={<div style={{ minHeight: "100vh" }} aria-busy="true" />}>
     <Routes>
       {/* Público */}
       <Route path="/" element={<ApexHome />} />
@@ -175,6 +187,7 @@ function App() {
       <Route path="/super/backups" element={<RotaDono><Backups /></RotaDono>} />
       <Route path="/super/publicar-atualizacao" element={<RotaDono><PublicarAtualizacao /></RotaDono>} />
     </Routes>
+    </Suspense>
     </>
   );
 }
