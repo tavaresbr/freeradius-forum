@@ -73,13 +73,14 @@ test('buscarSessaoAtiva exige username e empresa e filtra orfas/empresa no SQL',
   reset();
   assert.strictEqual(await sessaoAtiva.buscarSessaoAtiva('', 7), null);
   assert.strictEqual(await sessaoAtiva.buscarSessaoAtiva('x', null), null);
-  assert.strictEqual(chamadas.length, 0);
+  assert.strictEqual(chamadas.filter((c) => !/INFORMATION_SCHEMA/.test(c.sql)).length, 0);
   const s = await sessaoAtiva.buscarSessaoAtiva('52998224725', 7);
   assert.strictEqual(s.radacctid, 11);
-  assert.match(chamadas[0].sql, /acctstoptime IS NULL/);
-  assert.match(chamadas[0].sql, /INTERVAL 15 MINUTE/);
-  assert.match(chamadas[0].sql, /COALESCE\(m\.empresa_id, ru\.empresa_id\) = \?/);
-  assert.deepStrictEqual(chamadas[0].params, ['52998224725', 7]);
+  const q = chamadas.find((c) => /FROM radacct/.test(c.sql));
+  assert.match(q.sql, /acctstoptime IS NULL/);
+  assert.match(q.sql, /INTERVAL 15 MINUTE/);
+  assert.match(q.sql, /COALESCE\(m\.empresa_id, ru\.empresa_id\) = \?/);
+  assert.deepStrictEqual(q.params, ['52998224725', 7]);
 });
 
 test('tratarSessaoAtiva: sem sessao -> {}; outro aparelho -> pede decisao e mascara o MAC', async () => {
