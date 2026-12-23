@@ -872,6 +872,13 @@ async function configurarHotspot(mikrotik, portal, systemDomain, config = {}, em
           }
         }
         addStep("walled_garden_mp", "ok", "Dominios Mercado Pago SDK liberados");
+        // Antifraude do cartao pela Efí (ClearSale): a biblioteca do portal carrega este script no navegador.
+        // As chamadas a Efí em si passam pelo nosso dominio (/api/pagamentos/efi-lib).
+        for (const domain of ["device.clearsale.com.br", "web.fpcs-monitor.com.br"]) {
+          if (!(wg && wg.find(w => w["dst-host"] && w["dst-host"].includes(domain)))) {
+            await safeWrite("/ip/hotspot/walled-garden/add", [`=dst-host=*${domain}*`, "=action=allow"]);
+          }
+        }
       } catch (e) {
         addStep("walled_garden", "aviso", e.message);
       }

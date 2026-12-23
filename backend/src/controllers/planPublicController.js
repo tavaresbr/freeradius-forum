@@ -98,8 +98,16 @@ exports.buscarPlanoPublicoPorId = async (req, res) => {
 
     // Quem processa o cartao: o formulario do Asaas pede CEP/numero e dispensa o fingerprint do Mercado Pago.
     try {
-      const asaas = require("../utils/asaasClient");
-      plano.cartao_provider = asaas.cartaoAtivo(await asaas.carregarConfig(plano.empresa_id)) ? "asaas" : "mercadopago";
+      const efi = require("../utils/efiClient");
+      const efiCfg = await efi.carregarConfig(plano.empresa_id);
+      if (efi.cartaoAtivo(efiCfg)) {
+        // Efí: o cartao vira um token no navegador do cliente; ele precisa do identificador de conta (publico).
+        plano.cartao_provider = "efi";
+        plano.efi_cartao = { conta: efiCfg.payee_code, ambiente: efi.homologacao(efiCfg) ? "sandbox" : "production" };
+      } else {
+        const asaas = require("../utils/asaasClient");
+        plano.cartao_provider = asaas.cartaoAtivo(await asaas.carregarConfig(plano.empresa_id)) ? "asaas" : "mercadopago";
+      }
     } catch (e) {
       plano.cartao_provider = "mercadopago";
     }

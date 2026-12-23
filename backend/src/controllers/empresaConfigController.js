@@ -6,7 +6,8 @@ const { mascararObjeto, preservarSegredos } = require("../utils/segredos");
 // Campos aceitos por tipo (evita gravar JSON arbitrario) e, no WhatsApp, o que so a plataforma pode definir.
 const CAMPOS_POR_TIPO = {
   mercadopago: ["public_key", "access_token", "client_id", "client_secret", "email_pagador", "webhook_secret"],
-  efi: ["client_id", "client_secret", "chave_pix", "ambiente", "certificado_nome"],
+  // certificado_nome e webhook_token da Efí sao gravados so pelo servidor (upload / registro do webhook)
+  efi: ["client_id", "client_secret", "chave_pix", "ambiente", "ativo", "payee_code", "cartao"],
   whatsapp: ["api_url", "api_key", "instance_name"],
   asaas: ["api_key", "ambiente", "ativo", "cartao"],
 };
@@ -76,6 +77,24 @@ exports.salvarConfig = async (req, res) => {
       }
       for (const k of ["ativo", "cartao"]) {
         if (recebido[k] !== undefined) recebido[k] = recebido[k] === "1" ? "1" : "0";
+      }
+    }
+    if (tipo === "efi") {
+      if (recebido.ambiente !== undefined && !["producao", "homologacao"].includes(recebido.ambiente)) {
+        return res.status(400).json({ message: "Ambiente inválido" });
+      }
+      if (recebido.chave_pix !== undefined && recebido.chave_pix.length > 77) {
+        return res.status(400).json({ message: "Chave Pix inválida" });
+      }
+      for (const k of ["ativo", "cartao"]) {
+        if (recebido[k] !== undefined) recebido[k] = recebido[k] === "1" ? "1" : "0";
+      }
+      // Identificador de conta (cartao): vai para o navegador do cliente, entao so letras e numeros.
+      if (recebido.payee_code !== undefined) {
+        recebido.payee_code = String(recebido.payee_code).trim();
+        if (recebido.payee_code && !/^[a-zA-Z0-9]{16,64}$/.test(recebido.payee_code)) {
+          return res.status(400).json({ message: "Identificador de conta inválido" });
+        }
       }
     }
     const novo = preservarSegredos({ ...atual, ...recebido }, atual);

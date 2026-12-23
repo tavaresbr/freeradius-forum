@@ -25,6 +25,12 @@ const CATALOGO = [
     caminho: "asaas",
   },
   {
+    chave: "efi",
+    nome: "Efí",
+    descricao: "Cobre o PIX dos planos pagos do portal pela sua conta Efí Bank, com confirmação automática do pagamento.",
+    caminho: "efi",
+  },
+  {
     chave: "whatsapp",
     nome: "WhatsApp",
     descricao: "Conecte a instância do WhatsApp, envie mensagens de teste e veja o histórico de envios dos portais.",

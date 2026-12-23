@@ -25,6 +25,11 @@ router.post("/mp-device-session/:tipo", proxyDeviceSession);
 router.get("/mp-public-key", obterPublicKey);
 router.post("/notificacao", notificacaoWebhook);
 router.post("/asaas/webhook/:token", require("../controllers/asaasController").webhook);
+router.post("/efi/webhook/:token", require("../controllers/efiController").webhook);
+router.post("/efi/webhook/:token/pix", require("../controllers/efiController").webhook);
+// Cartao Efí: notificacao (form-urlencoded, so um token) e ponte da biblioteca que gera o payment_token no navegador
+router.post("/efi/notificacao/:token", express.urlencoded({ extended: false, limit: "10kb" }), require("../controllers/efiController").notificacaoCartao);
+router.all("/efi-lib/:alvo/*caminho", require("../controllers/efiController").proxyLib);
 router.get("/status", verificarStatusPagamento);
 router.post("/pix-trial", liberarPixTrial);
 

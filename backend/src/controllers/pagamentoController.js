@@ -19,6 +19,8 @@ const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
 const { tratarSessaoAtiva } = require("../utils/sessaoAtiva");
 const { resolverCupom, registrarUsoCupom, MSG_INVALIDO: MSG_CUPOM_INVALIDO } = require("../utils/cupons");
 const asaas = require("../utils/asaasClient");
+const efi = require("../utils/efiClient");
+const { confirmarPagamentoEfi, confirmarComCredencial: confirmarEfiComCredencial } = require("../services/efiPagamento");
 const { confirmarPagamentoAsaas, confirmarComCredencial } = require("../services/asaasPagamento");
 const { vincularPagamento: vincularIndicacao } = require("../services/indicacoes");
 const { removerAcessoSeSemOutroPagamento } = require("../utils/revogarAcessoPagamento");
@@ -157,12 +159,14 @@ exports.gerarPagamento = async (req, res) => {
     if (planoEhInterno(plano.nome)) return res.status(404).json({ message: "Plano não encontrado." });
 
     const empresaId = plano.empresa_id;
-    // Provedor do PIX por empresa: Asaas quando ligado em Integracoes, senao Mercado Pago.
-    const asaasCfg = await asaas.carregarConfig(empresaId);
-    const usarAsaas = asaas.pixAtivo(asaasCfg);
-    const mpConfig = usarAsaas ? null : await getMpConfig(empresaId);
+    // Provedor do PIX por empresa: Efí quando ligada em Integracoes; senao Asaas; senao Mercado Pago.
+    const efiCfg = await efi.carregarConfig(empresaId);
+    const usarEfi = efi.pixAtivo(efiCfg);
+    const asaasCfg = usarEfi ? null : await asaas.carregarConfig(empresaId);
+    const usarAsaas = !usarEfi && asaas.pixAtivo(asaasCfg);
+    const mpConfig = usarAsaas || usarEfi ? null : await getMpConfig(empresaId);
 
-    if (!usarAsaas && !mpConfig?.access_token) {
+    if (!usarAsaas && !usarEfi && !mpConfig?.access_token) {
       return res.status(400).json({ message: "Configuração do Mercado Pago não encontrada." });
     }
 
@@ -220,7 +224,7 @@ exports.gerarPagamento = async (req, res) => {
     const portalIdPix = (await validarPortalDaEmpresa(portalIdInput, empresaId))
       || await resolvePortalIdByMikrotik(plano.mikrotik_id, empresaId);
 
-    const payerEmail = usarAsaas ? null : resolvePayerEmail(mpConfig);
+    const payerEmail = usarAsaas || usarEfi ? null : resolvePayerEmail(mpConfig);
 
     // 1. INSERT pagamento ANTES de chamar MP (igual o cartao faz).
     //    Permite usar o id interno como external_reference e o webhook
@@ -235,6 +239,34 @@ exports.gerarPagamento = async (req, res) => {
     if (cupomAplicado) {
       if (cupomAplicado.indicacao) await vincularIndicacao(pagId, cupomAplicado, clienteCpf); // codigo de indicacao (sem cupom_id)
       else await db.query("UPDATE pagamentos SET cupom_id = ?, valor_original = ? WHERE id = ?", [cupomAplicado.cupom.id, cupomAplicado.valor_original, pagId]);
+    }
+
+    if (usarEfi) {
+      try {
+        const txid = efi.gerarTxid(pagId, empresaId);
+        // O txid fica em mp_pagamento_id ANTES de criar a cobranca: se a resposta se perder, o webhook ainda casa.
+        await db.query("UPDATE pagamentos SET mp_pagamento_id = ?, gateway = 'efi' WHERE id = ?", [txid, pagId]);
+        const cobranca = await efi.criarCobrancaPix(efiCfg, {
+          txid,
+          valor: valorCobrar / 100,
+          descricao: plano.nome,
+          referencia: efi.referenciaDe(pagId, empresaId),
+          cpf: clienteCpf,
+          nome: clienteNome,
+        });
+        return res.json({
+          qr_code_base64: cobranca.qr_code_base64,
+          copia_cola: cobranca.copia_cola,
+          mp_pagamento_id: txid,
+          pagamento_id: pagId,
+        });
+      } catch (err) {
+        console.error("Erro ao gerar pagamento Efi:", err.message);
+        await db.query("UPDATE pagamentos SET status = 'rejected', observacao = ? WHERE id = ?", [String(err.message).slice(0, 250), pagId]);
+        // Recusa da Efí (4xx: chave/valor/CPF) traz o motivo; falha de rede ou 5xx segue generica.
+        const recusa = err && err.status && err.status >= 400 && err.status < 500 && err.status !== 401 ? ` Motivo: ${String(err.message).slice(0, 160)}` : "";
+        return res.status(502).json({ message: `Não foi possível gerar o PIX.${recusa || " Tente novamente em instantes."}` });
+      }
     }
 
     if (usarAsaas) {
@@ -498,6 +530,7 @@ exports.gerarPagamentoCartao = async (req, res) => {
     portal_id: portalIdInput,
     cep,
     numero_endereco,
+    payment_token,
   } = req.body;
 
   const ip = normalizarIp(req.body.ip) || null; // invalido vira NULL (nao e' erro)
@@ -521,23 +554,31 @@ exports.gerarPagamentoCartao = async (req, res) => {
   const expYearRaw = parseInt(expiration_year, 10);
   const expYear = expYearRaw < 100 ? 2000 + expYearRaw : expYearRaw;
 
-  if (cardDigits.length < 13 || cardDigits.length > 19) {
-    return res.status(400).json({ message: "Numero do cartao invalido." });
+  // Efí: o navegador do cliente troca o cartao por um payment_token direto com a Efí; o numero, a validade
+  // e o CVV NAO chegam a este servidor (so o token, o nome e o CPF do titular).
+  const tokenEfi = typeof payment_token === "string" && efi.PAYMENT_TOKEN.test(payment_token) ? payment_token : null;
+  if (payment_token != null && payment_token !== "" && !tokenEfi) {
+    return res.status(400).json({ message: "Dados do cartao invalidos." });
   }
-  if (!cvv || cvv.length < 3 || cvv.length > 4) {
-    return res.status(400).json({ message: "CVV invalido." });
+  if (!tokenEfi) {
+    if (cardDigits.length < 13 || cardDigits.length > 19) {
+      return res.status(400).json({ message: "Numero do cartao invalido." });
+    }
+    if (!cvv || cvv.length < 3 || cvv.length > 4) {
+      return res.status(400).json({ message: "CVV invalido." });
+    }
+    if (!expMonth || expMonth < 1 || expMonth > 12) {
+      return res.status(400).json({ message: "Mes de validade invalido." });
+    }
+    if (!expYear || expYear < 2024 || expYear > 2099) {
+      return res.status(400).json({ message: "Ano de validade invalido." });
+    }
   }
   if (!nome || nome.length < 2) {
     return res.status(400).json({ message: "Nome no cartao obrigatorio." });
   }
   if (cardholderCpf.length !== 11) {
     return res.status(400).json({ message: "CPF invalido." });
-  }
-  if (!expMonth || expMonth < 1 || expMonth > 12) {
-    return res.status(400).json({ message: "Mes de validade invalido." });
-  }
-  if (!expYear || expYear < 2024 || expYear > 2099) {
-    return res.status(400).json({ message: "Ano de validade invalido." });
   }
   if (!plano_id) {
     return res.status(400).json({ message: "Plano nao informado." });
@@ -557,12 +598,18 @@ exports.gerarPagamentoCartao = async (req, res) => {
     if (planoEhInterno(plano.nome)) return res.status(404).json({ message: "Plano nao encontrado." });
 
     const empresaId = plano.empresa_id;
-    // Cartao pelo Asaas quando ligado em Integracoes; senao Mercado Pago.
-    const asaasCfg = await asaas.carregarConfig(empresaId);
-    const usarAsaas = asaas.cartaoAtivo(asaasCfg);
-    const mpConfig = usarAsaas ? null : await getMpConfig(empresaId);
-    if (!usarAsaas && (!mpConfig?.access_token || !mpConfig?.public_key)) {
+    // Cartao pela Efí ou pelo Asaas quando ligados em Integracoes (nessa ordem); senao Mercado Pago.
+    const efiCfg = await efi.carregarConfig(empresaId);
+    const usarEfi = efi.cartaoAtivo(efiCfg);
+    const asaasCfg = usarEfi ? null : await asaas.carregarConfig(empresaId);
+    const usarAsaas = !usarEfi && asaas.cartaoAtivo(asaasCfg);
+    const mpConfig = usarAsaas || usarEfi ? null : await getMpConfig(empresaId);
+    if (!usarAsaas && !usarEfi && (!mpConfig?.access_token || !mpConfig?.public_key)) {
       return res.status(400).json({ message: "Configuracao do Mercado Pago nao encontrada." });
+    }
+    // O formulario tem que ser o do provedor ligado: token so na Efí, dados do cartao so nos outros.
+    if (usarEfi ? !tokenEfi : !!tokenEfi) {
+      return res.status(400).json({ message: "Nao foi possivel validar o cartao. Atualize a pagina e tente novamente." });
     }
 
     let valorReais = parseFloat(plano.valor) / 100;
@@ -571,7 +618,7 @@ exports.gerarPagamentoCartao = async (req, res) => {
 
     // Resolver email do pagador: prioridade lead (real) > config (placeholder) > fallback.
     // Email real do comprador melhora muito a aprovacao do antifraude.
-    let payerEmail = usarAsaas ? null : resolvePayerEmail(mpConfig);
+    let payerEmail = usarAsaas || usarEfi ? null : resolvePayerEmail(mpConfig);
     let leadInfo = null;
     if (cliente_id) {
       try {
@@ -643,6 +690,64 @@ exports.gerarPagamentoCartao = async (req, res) => {
     if (cupomAplicado) {
       if (cupomAplicado.indicacao) await vincularIndicacao(pagId, cupomAplicado, clienteCpf); // codigo de indicacao (sem cupom_id)
       else await db.query("UPDATE pagamentos SET cupom_id = ?, valor_original = ? WHERE id = ?", [cupomAplicado.cupom.id, cupomAplicado.valor_original, pagId]);
+    }
+
+    if (usarEfi) {
+      let chargeId = null;
+      try {
+        const cobranca = await efi.criarCobrancaCartao(efiCfg, {
+          valorCentavos: valorCobrar,
+          descricao: plano.nome,
+          referencia: efi.referenciaDe(pagId, empresaId),
+          paymentToken: tokenEfi,
+          // Titular do CARTAO (pode ser diferente do cliente do hotspot)
+          titular: { nome, cpf: cardholderCpf, email: payerEmail, telefone: telDigits },
+          notificationUrl: `${baseUrlPublica(req)}/api/pagamentos/efi/notificacao/${await efi.obterOuCriarWebhookToken(empresaId)}`,
+        });
+        chargeId = cobranca.id;
+        await db.query("UPDATE pagamentos SET mp_pagamento_id = ?, gateway = 'efi' WHERE id = ?", [chargeId, pagId]);
+
+        if (efi.STATUS_CARTAO_RECUSADO.includes(cobranca.status)) {
+          await db.query("UPDATE pagamentos SET status = 'rejected', observacao = ? WHERE id = ?", [cobranca.motivo || "recusado", pagId]);
+          return res.status(400).json({ status: "rejected", message: cobranca.motivo || "Pagamento recusado. Confira os dados ou use outro cartao." });
+        }
+        if (efi.STATUS_CARTAO_PAGO.includes(cobranca.status)) {
+          // Nunca pela resposta da criacao: a cobranca e' relida na Efí (valor e referencia) antes de liberar.
+          const { resultado, cred } = await confirmarEfiComCredencial(pagId);
+          if (resultado === "approved") {
+            const finalUsername = cred?.username || await resolverUsername(empresaId, clienteCpf || mac);
+            // Username por MAC (sem CPF) com sessao aberta: nunca devolve a senha existente (ver liberarUsuario).
+            const jaConectadoEfi = cred ? !!cred.ja_conectado : await macJaConectado({ cpf: clienteCpf, username: finalUsername });
+            let senha = cred?.password || null;
+            if (!senha && !jaConectadoEfi) {
+              try { senha = await obterSenhaRadius(finalUsername, { pagamentoId: pagId }); } catch (e) { /* tenta o polling */ }
+            }
+            if (senha || jaConectadoEfi) {
+              const [mk] = await db.query("SELECT m.end_hotspot, m.ip FROM mikrotiks m WHERE m.id = ? LIMIT 1", [plano.mikrotik_id]);
+              return res.json({
+                status: "approved",
+                gateway: mk[0]?.end_hotspot || mk[0]?.ip || null,
+                username: finalUsername,
+                ...(jaConectadoEfi ? { ja_conectado: true } : { password: senha }),
+                mp_pagamento_id: chargeId,
+                gateway_info: await montarGatewayInfo({ mikrotik_id: plano.mikrotik_id, empresa_id: empresaId, mac, username: finalUsername }),
+                ...(await tratarSessaoAtiva({ username: finalUsername, mac, empresaId, manterMesmoAparelho: true })),
+              });
+            }
+          }
+        }
+        // Em analise (ou liberacao ja feita por outro caminho): o portal acompanha por /status
+        return res.json({ status: "pending", mp_pagamento_id: chargeId, message: "Pagamento em processamento. Aguarde..." });
+      } catch (err) {
+        console.error("Erro ao cobrar cartao na Efí:", err.message);
+        // Cobranca ja criada: o erro foi depois dela; o portal acompanha por /status (nao marca recusado).
+        if (chargeId) return res.json({ status: "pending", mp_pagamento_id: chargeId, message: "Pagamento em processamento. Aguarde..." });
+        await db.query("UPDATE pagamentos SET status = 'rejected', observacao = ? WHERE id = ?", [String(err.message).slice(0, 250), pagId]);
+        if (err.name === "EfiError" && err.status >= 400 && err.status < 500 && err.status !== 401) {
+          return res.status(400).json({ status: "rejected", message: err.message });
+        }
+        return res.status(502).json({ message: "Nao foi possivel processar o cartao. Tente novamente em instantes." });
+      }
     }
 
     if (usarAsaas) {
@@ -1357,8 +1462,9 @@ exports.verificarStatusPagamento = async (req, res) => {
     if (pagamento[0].status === "aguardando") {
       try {
         const [[gw]] = await db.query("SELECT gateway FROM pagamentos WHERE id = ?", [pagamento[0].id]);
-        if (gw?.gateway === "asaas") {
-          await confirmarPagamentoAsaas(pagamento[0].id);
+        if (gw?.gateway === "asaas" || gw?.gateway === "efi") {
+          if (gw.gateway === "efi") await confirmarPagamentoEfi(pagamento[0].id);
+          else await confirmarPagamentoAsaas(pagamento[0].id);
           const [[atual]] = await db.query("SELECT status FROM pagamentos WHERE id = ?", [pagamento[0].id]);
           if (atual) pagamento[0].status = atual.status;
         }
