@@ -1,3 +1,4 @@
+import { estiloFundo } from "../../utils/estiloFundoCelular";
 import { Gift, CreditCard, Ticket, User, Wifi, Star, Home, KeyRound } from "lucide-react";
 
 export const ICONES_MENU = { presente: Gift, cartao: CreditCard, voucher: Ticket, usuario: User, wifi: Wifi, estrela: Star, casa: Home, chave: KeyRound };
@@ -8,7 +9,7 @@ export default function MenuPortalTela({ cfg, botoes, onEscolher, compacto = fal
   const c1 = cfg.cor_fundo_1 || "#0F2533";
   const c2 = cfg.cor_fundo_2 || "#0B6BFF";
   return (
-    <div className={`flex flex-col items-center ${compacto ? "min-h-0 p-5" : "min-h-screen p-5"}`} style={{ background: `linear-gradient(160deg, ${c1}, ${c2})`, color: "#fff", fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" }}>
+    <div className={`flex flex-col items-center ${compacto ? "min-h-0 p-5" : "min-h-screen p-5"}`} style={{ background: `linear-gradient(160deg, ${c1}, ${c2})`, ...(estiloFundo(cfg) || {}), color: "#fff", fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" }}>
       <div className="w-full max-w-sm my-auto">
         {cfg.logo_url && <img src={cfg.logo_url} alt="" className="mx-auto mb-4 max-h-16 object-contain" />}
         <h1 className="text-2xl font-bold text-center">{cfg.titulo || "Bem-vindo!"}</h1>
