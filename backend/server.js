@@ -259,6 +259,7 @@ app.use("/api/empresa-config", auth, tenant, exigeAssinatura, checkPermissao('co
 // Rota pública: config visual do portal (sem auth)
 const portalCtrl = require("./src/controllers/portalController");
 app.get("/api/portal-config/:tipo", leituraPortalLimiter, portalCtrl.getPortalConfig);
+app.get("/api/portal-menu/:id", leituraPortalLimiter, portalCtrl.getPortalMenu);
 
 // --- Rotas super admin ---
 app.use("/api/empresas", empresaRoutes);  // Auth + authorize interno

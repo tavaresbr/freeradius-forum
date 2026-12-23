@@ -5,6 +5,7 @@ const db = require("../../db");
 const { motivoCampanhaInutilizavel } = require("../utils/campanhaAtiva");
 const { DEFAULT_WHATSAPP_TEMPLATE } = require("../constants/whatsappDefaults");
 const { normalizarCampos } = require("../utils/camposPortal");
+const { sanitizarMenu, botoesPublicos } = require("../utils/menuPortal");
 
 exports.listarPortais = async (req, res) => {
   try {
@@ -30,6 +31,7 @@ exports.criarPortal = async (req, res) => {
     template_id, custom_css, logo_url, cor_primaria, cor_fundo,
     campos_cadastro, mostrar_planos, mostrar_lgpd
   } = req.body;
+  const tipoNovo = req.body.tipo === "menu" ? "menu" : "custom";
   if (!nome || !slug) return res.status(400).json({ message: "Nome e slug são obrigatórios" });
   if (url_redirect && !urlPortalSegura(String(url_redirect))) {
     return res.status(400).json({ message: "URL de redirecionamento inválida (use http:// ou https://)" });
@@ -52,9 +54,9 @@ exports.criarPortal = async (req, res) => {
       `INSERT INTO portais (empresa_id, nome, slug, tipo, url_redirect, html_content, descricao,
         template_id, custom_css, logo_url, cor_primaria, cor_fundo, campos_cadastro, mostrar_planos, mostrar_lgpd,
         whatsapp_template)
-       VALUES (?, ?, ?, 'custom', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        req.empresa_id, nome, slug,
+        req.empresa_id, nome, slug, tipoNovo,
         url_redirect || null,
         finalHtml,
         descricao || null,
@@ -69,11 +71,18 @@ exports.criarPortal = async (req, res) => {
         DEFAULT_WHATSAPP_TEMPLATE
       ]
     );
+        // Menu de portais: endereço próprio (leva o id) e configuração inicial vazia.
+        if (tipoNovo === "menu") {
+          await db.execute(
+            "UPDATE portais SET url_redirect = ?, configuracoes = ? WHERE id = ? AND empresa_id = ?",
+            [`/menu-portal?pid=${ins.insertId}`, JSON.stringify(sanitizarMenu({ botoes: [] }).config), ins.insertId, req.empresa_id]
+          );
+        }
         return ins.insertId; },
       desfazer: async (id) => { await db.execute("DELETE FROM portais WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]); },
     });
     if (!r.ok) return res.status(r.status).json({ message: r.mensagem, ...(r.status === 403 ? { code: "LIMITE_PLANO" } : {}) });
-    res.status(201).json({ message: "Portal criado com sucesso" });
+    res.status(201).json({ message: "Portal criado com sucesso", id: r.resultado });
   } catch (err) {
     console.error("Erro ao criar portal:", err);
     res.status(500).json({ message: "Erro ao criar portal" });
@@ -108,6 +117,19 @@ exports.atualizarPortal = async (req, res) => {
     let configuracoesFinal = configuracoes;
     if (typeof configuracoesFinal === 'string') {
       try { configuracoesFinal = JSON.parse(configuracoesFinal); } catch (e) { /* mantem a string original */ }
+    }
+    if (portal.tipo === 'menu' && configuracoesFinal && typeof configuracoesFinal === 'object') {
+      const m = sanitizarMenu(configuracoesFinal);
+      if (m.erro) return res.status(400).json({ error: m.erro, message: m.erro });
+      const ids = [...new Set(m.config.botoes.map((b) => b.portal_destino_id))];
+      if (ids.length) {
+        const [ok] = await db.query(
+          `SELECT id FROM portais WHERE empresa_id = ? AND tipo <> 'menu' AND url_redirect IS NOT NULL AND id IN (${ids.map(() => '?').join(',')})`,
+          [req.empresa_id, ...ids]
+        );
+        if (ok.length !== ids.length) return res.status(400).json({ error: 'Portal de destino inválido.', message: 'Portal de destino inválido.' });
+      }
+      configuracoesFinal = m.config;
     }
     if (configuracoesFinal && typeof configuracoesFinal === 'object' && configuracoesFinal.campos !== undefined) {
       configuracoesFinal = { ...configuracoesFinal, campos: normalizarCampos(configuracoesFinal.campos) };
@@ -144,7 +166,7 @@ exports.atualizarPortal = async (req, res) => {
         nome || portal.nome,
         descricao ?? portal.descricao,
         finalHtml,
-        url_redirect ?? portal.url_redirect,
+        portal.tipo === 'menu' ? portal.url_redirect : (url_redirect ?? portal.url_redirect),
         template_id !== undefined ? (template_id || null) : portal.template_id,
         custom_css !== undefined ? custom_css : portal.custom_css,
         logo_url !== undefined ? logo_url : portal.logo_url,
@@ -269,7 +291,7 @@ exports.deletarPortal = async (req, res) => {
   try {
     const [[portal]] = await db.query("SELECT tipo FROM portais WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
     if (!portal) return res.status(404).json({ message: "Portal não encontrado" });
-    if (portal.tipo !== "custom") return res.status(400).json({ message: "Não é possível remover portais built-in" });
+    if (portal.tipo !== "custom" && portal.tipo !== "menu") return res.status(400).json({ message: "Não é possível remover portais built-in" });
 
     await db.execute("UPDATE mikrotiks SET portal_id = NULL WHERE portal_id = ? AND empresa_id = ?", [id, req.empresa_id]);
     await db.execute("DELETE FROM portais WHERE id = ? AND empresa_id = ?", [id, req.empresa_id]);
@@ -404,6 +426,36 @@ exports.getPortalConfig = async (req, res) => {
     res.json(config);
   } catch (err) {
     console.error("Erro ao buscar config do portal:", err);
+    res.status(500).json({});
+  }
+};
+
+// Público: configuração do portal "Menu de portais" (só os botões ligados, com o destino já resolvido).
+exports.getPortalMenu = async (req, res) => {
+  const id = Number(req.params.id);
+  const empresaId = Number(req.query.empresa_id);
+  if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(empresaId) || empresaId <= 0) return res.status(400).json({});
+  try {
+    const [[portal]] = await db.query(
+      "SELECT configuracoes, logo_url FROM portais WHERE id = ? AND empresa_id = ? AND tipo = 'menu'", [id, empresaId]);
+    if (!portal) return res.status(404).json({});
+    let cfg = {};
+    try { cfg = JSON.parse(portal.configuracoes || "{}"); } catch (e) { /* menu vazio */ }
+    const ids = [...new Set((cfg.botoes || []).map((b) => Number(b.portal_destino_id)).filter((n) => Number.isInteger(n) && n > 0))];
+    const porId = {};
+    if (ids.length) {
+      const [dest] = await db.query(
+        `SELECT id, url_redirect FROM portais WHERE empresa_id = ? AND tipo <> 'menu' AND url_redirect IS NOT NULL AND (ativo IS NULL OR ativo = 1) AND id IN (${ids.map(() => '?').join(',')})`,
+        [empresaId, ...ids]);
+      dest.forEach((d) => { porId[d.id] = d; });
+    }
+    res.json({
+      titulo: cfg.titulo || "Bem-vindo!", subtitulo: cfg.subtitulo || "", texto_rodape: cfg.texto_rodape || "",
+      cor_fundo_1: cfg.cor_fundo_1, cor_fundo_2: cfg.cor_fundo_2, logo_url: portal.logo_url || "",
+      botoes: botoesPublicos(cfg.botoes, porId),
+    });
+  } catch (err) {
+    console.error("Erro ao buscar menu do portal:", err);
     res.status(500).json({});
   }
 };
