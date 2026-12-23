@@ -65,19 +65,19 @@ async function criarPlanosPadrao(executor, empresaId, mikrotikId = null) {
     await executor.execute(
       `INSERT INTO planos (empresa_id, nome, descricao, valor, duracao_minutos,
                            velocidade_down, velocidade_up, mikrotik_id, shared_users, ativo)
-       SELECT ?, ?, ?, 0, ?, ?, ?, ?, 1, 1 FROM DUAL
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, 1 FROM DUAL
        WHERE NOT EXISTS (SELECT 1 FROM planos WHERE empresa_id = ? AND LOWER(nome) = LOWER(?))`,
       [empresaId, p.nome, p.descricao, p.duracao_minutos, VELOCIDADE_DOWN, VELOCIDADE_UP, mikrotikId, empresaId, p.nome]
     );
   }
 }
 
-// Plano gratis que TODO equipamento novo ja recebe (alem de LGPD/Lead, que o 1o equipamento assume).
+// Plano (3 horas, R$ 5,00; o Asaas nao cobra menos de R$ 5) que TODO equipamento novo ja recebe (alem de LGPD/Lead, que o 1o equipamento assume).
 // Nao e' LGPD nem Lead: os portais dessas duas pontas resolvem o plano pelo NOME e nao sao afetados.
-const PLANO_EQUIPAMENTO_PADRAO = { nome: "Plano 60 minutos", duracao_minutos: 60 };
+const PLANO_EQUIPAMENTO_PADRAO = { nome: "Plano 3 horas", duracao_minutos: 180, valor: 500 };
 
 /**
- * Cria o "Plano 60 minutos" gratis (60 min, 20M/10M) vinculado a UM equipamento, se ele ainda nao
+ * Cria o "Plano 3 horas" (180 min, R$ 5,00, 20M/10M) vinculado a UM equipamento, se ele ainda nao
  * tiver um plano com esse nome. Idempotente.
  *
  * @param {Object} executor - pool `db` ou uma connection
@@ -91,9 +91,9 @@ async function criarPlanoPadraoEquipamento(executor, empresaId, mikrotikId, nome
   await executor.execute(
     `INSERT INTO planos (empresa_id, nome, descricao, valor, duracao_minutos,
                          velocidade_down, velocidade_up, mikrotik_id, shared_users, ativo)
-     SELECT ?, ?, ?, 0, ?, ?, ?, ?, 1, 1 FROM DUAL
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, 1, 1 FROM DUAL
      WHERE NOT EXISTS (SELECT 1 FROM planos WHERE empresa_id = ? AND mikrotik_id = ? AND LOWER(nome) = LOWER(?))`,
-    [empresaId, p.nome, descricao, p.duracao_minutos, VELOCIDADE_DOWN, VELOCIDADE_UP, mikrotikId, empresaId, mikrotikId, p.nome]
+    [empresaId, p.nome, descricao, p.valor, p.duracao_minutos, VELOCIDADE_DOWN, VELOCIDADE_UP, mikrotikId, empresaId, mikrotikId, p.nome]
   );
 }
 

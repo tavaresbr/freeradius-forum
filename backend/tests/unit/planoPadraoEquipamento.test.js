@@ -12,15 +12,15 @@ test('plano padrao do equipamento: valores, vinculo e idempotencia por equipamen
   assert.match(sql, /INSERT INTO planos/);
   assert.match(sql, /WHERE NOT EXISTS \(SELECT 1 FROM planos WHERE empresa_id = \? AND mikrotik_id = \? AND LOWER\(nome\) = LOWER\(\?\)\)/);
   // empresa, nome, descricao, duracao, down, up, equipamento, e os 3 do NOT EXISTS
-  assert.deepStrictEqual(params, [7, 'Plano 60 minutos', 'Plano 60 minutos - RB08', 60, 20, 10, 42, 7, 42, 'Plano 60 minutos']);
-  assert.strictEqual(PLANO_EQUIPAMENTO_PADRAO.nome, 'Plano 60 minutos');
+  assert.deepStrictEqual(params, [7, 'Plano 3 horas', 'Plano 3 horas - RB08', 500, 180, 20, 10, 42, 7, 42, 'Plano 3 horas']);
+  assert.strictEqual(PLANO_EQUIPAMENTO_PADRAO.nome, 'Plano 3 horas');
 });
 
 test('sem nome do equipamento a descricao e so o nome do plano', async () => {
   const chamadas = [];
   const ex = { execute: async (sql, params) => { chamadas.push(params); return [{}]; } };
   await criarPlanoPadraoEquipamento(ex, 1, 2);
-  assert.strictEqual(chamadas[0][2], 'Plano 60 minutos');
+  assert.strictEqual(chamadas[0][2], 'Plano 3 horas');
 });
 
 test('o cadastro de equipamento chama o helper dentro de try/catch (nao derruba o cadastro)', () => {
