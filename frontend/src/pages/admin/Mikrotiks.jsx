@@ -3,6 +3,8 @@ import AdminLayout from "../../components/admin/AdminLayout";
 import GatewayWizard from "../../components/admin/GatewayWizard";
 import TrilhaAtivacao, { progresso } from "../../components/admin/TrilhaAtivacao";
 import AlertasEquipamentos from "../../components/admin/AlertasEquipamentos";
+import TransferirEquipamento from "../../components/admin/TransferirEquipamento";
+import { useAuth } from "../../contexts/AuthContext";
 import Sensivel from "../../components/Sensivel";
 import useFiltroLista from "../../components/admin/FiltroLista";
 
@@ -41,6 +43,8 @@ export default function Mikrotiks() {
   const [erro, setErro] = useState("");
   const [aplicandoPadroes, setAplicandoPadroes] = useState(false);
   const [showAlertas, setShowAlertas] = useState(false);
+  const { donoPlataforma, user } = useAuth();
+  const [transferindo, setTransferindo] = useState(null);
   const [resultadoPadroes, setResultadoPadroes] = useState(null); // [{id, nome, ok, mensagem}]
   const [trilhas, setTrilhas] = useState({}); // { [id]: { etapas, concluidas, total } }
   const [trilhaAberta, setTrilhaAberta] = useState(null);
@@ -534,6 +538,9 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
             <button onClick={() => abrirInfo(m.id)} title="Info" className="border border-gray-700 text-gray-300 px-2 py-1 rounded text-xs hover:bg-[#252b3b] cursor-pointer">Info</button>
           )}
           <button onClick={() => editar(m)} title="Editar" className="border border-gray-700 text-gray-300 px-2 py-1 rounded text-xs hover:bg-[#252b3b] cursor-pointer">Editar</button>
+          {donoPlataforma && (
+            <button onClick={() => setTransferindo(m)} title="Transferir para outra empresa" className="border border-amber-700/60 text-amber-400 px-2 py-1 rounded text-xs hover:bg-amber-900/20 cursor-pointer">Transferir</button>
+          )}
           <button onClick={() => remover(m.id)} title="Remover" className="border border-red-800/50 text-red-400 px-2 py-1 rounded text-xs hover:bg-red-900/20 cursor-pointer">Remover</button>
         </div>
     );
@@ -541,6 +548,10 @@ const carregarMikrotiks = async (abrirMaisNovo = false) => {
 
   return (
     <AdminLayout>
+      {transferindo && (
+        <TransferirEquipamento equipamento={transferindo} empresaAtualId={user?.empresa_id} token={token}
+          onFechar={() => setTransferindo(null)} onConcluido={() => { setTransferindo(null); carregarMikrotiks(); }} />
+      )}
       {showAlertas && <AlertasEquipamentos onFechar={() => setShowAlertas(false)} />}
       <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
         <h1 className="text-2xl sm:text-3xl font-bold text-white">Equipamentos</h1>
