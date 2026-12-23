@@ -78,6 +78,7 @@ export default function Pagamento() {
 
   // Shared state
   const [status, setStatus] = useState("idle");
+  const [erroPix, setErroPix] = useState("");
   const [pagamentoAprovado, setPagamentoAprovado] = useState(false);
   const [jaConectado, setJaConectado] = useState(false); // aparelho ja online: tempo somado, sem login
   // Acesso pago ja aberto em outro aparelho: aguarda o cliente decidir antes do login final
@@ -266,7 +267,7 @@ export default function Pagamento() {
         setPagamentoId(data.pagamento_id || null);
         setStatus("gerado");
       })
-      .catch(() => setStatus("erro"));
+      .catch((e) => { setErroPix(e && e.message ? e.message : ""); setStatus("erro"); });
   }, [metodo, plano, cupomResolvido]);
 
   // Se ha um PIX salvo desta aba (voltou do login do acesso gratis), vai direto para ele mesmo quando o
@@ -638,7 +639,7 @@ export default function Pagamento() {
       {metodo === "pix" && (
         <>
           {status === "gerando" && <p className="text-gray-500">Gerando pagamento...</p>}
-          {status === "erro" && <p className="text-red-500">Erro ao gerar pagamento.</p>}
+          {status === "erro" && <p className="text-red-500">{erroPix || "Erro ao gerar pagamento."}</p>}
           {status === "gerado" && <p className="text-sm text-gray-600 mb-4">Aguardando pagamento...</p>}
 
           {qrCode && (

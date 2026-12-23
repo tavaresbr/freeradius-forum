@@ -260,7 +260,9 @@ exports.gerarPagamento = async (req, res) => {
       } catch (err) {
         console.error("Erro ao gerar pagamento Asaas:", err.message);
         await db.query("UPDATE pagamentos SET status = 'rejected', observacao = ? WHERE id = ?", [String(err.message).slice(0, 250), pagId]);
-        return res.status(502).json({ message: "Não foi possível gerar o PIX. Tente novamente em instantes." });
+        // Recusa do Asaas (4xx: CPF/valor/chave) traz o motivo; falha de rede ou 5xx segue generica.
+        const recusa = err && err.status && err.status >= 400 && err.status < 500 ? ` Motivo: ${String(err.message).slice(0, 160)}` : "";
+        return res.status(502).json({ message: `Não foi possível gerar o PIX.${recusa || " Tente novamente em instantes."}` });
       }
     }
 
