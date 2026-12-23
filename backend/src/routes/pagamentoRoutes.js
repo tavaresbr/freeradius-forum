@@ -16,7 +16,8 @@ const {
   verificarStatusPagamento,
   proxyDeviceSession,
   liberarPixTrial,
-  retomarPagamento
+  retomarPagamento,
+  sincronizarPagamentos
 } = require("../controllers/pagamentoController");
 
 // Rotas públicas (captive portal)
@@ -37,6 +38,8 @@ router.post("/pix-trial", liberarPixTrial);
 
 // Rotas protegidas (admin)
 router.get("/aprovados", auth, tenant, exigeAssinatura, checkPermissao("pagamentos"), listarPagamentosAprovados);
+router.post("/sincronizar", auth, tenant, exigeAssinatura, checkPermissao("pagamentos"), sincronizarPagamentos);
+router.post("/sincronizar/:id", auth, tenant, exigeAssinatura, checkPermissao("pagamentos"), sincronizarPagamentos);
 router.get("/todos", auth, tenant, exigeAssinatura, checkPermissao("pagamentos"), listarTodosPagamentos);
 // Libera acesso SEM pagamento (acesso gratis de qualquer plano): so Administrador. O checkPermissao deriva a
 // acao do metodo HTTP (POST = 'criar'), e o Usuario Padrao TEM criar em 'pagamentos' (so nao tem excluir);

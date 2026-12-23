@@ -167,7 +167,7 @@ test('rota POST /liberar/:id exige o modulo configuracoes (so Administrador), na
   const camada = router.stack.find((l) => l.route && l.route.path === '/liberar/:id' && l.route.methods.post);
   assert.ok(camada);
   assert.ok(pedidos.includes('configuracoes'));
-  assert.strictEqual(pedidos.filter((m) => m === 'pagamentos').length, 2, 'aprovados/todos continuam em pagamentos');
+  assert.strictEqual(pedidos.filter((m) => m === 'pagamentos').length, 4, 'aprovados/todos/sincronizar(2) continuam em pagamentos');
 });
 
 // ---- voucher: devolve se algo falha depois do claim ----

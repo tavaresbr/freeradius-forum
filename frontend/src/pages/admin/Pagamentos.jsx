@@ -8,6 +8,8 @@ export default function Pagamentos() {
   const [ordemAsc, setOrdemAsc] = useState(true);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState("");
+  const [sincronizando, setSincronizando] = useState(false);
+  const [msgSync, setMsgSync] = useState("");
 
   const fetchPagamentos = async () => {
     try {
@@ -24,6 +26,30 @@ export default function Pagamentos() {
       setErro("Erro ao carregar pagamentos");
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Confere no gateway (Asaas/Efi) os PIX "aguardando" e aprova os que ja foram pagos (webhook perdido/pausado).
+  const sincronizar = async () => {
+    setSincronizando(true);
+    setMsgSync("");
+    try {
+      const res = await fetch("/api/pagamentos/sincronizar", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${localStorage.getItem("admin_token")}` },
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.message || "Erro ao sincronizar.");
+      setMsgSync(
+        d.conferidos === 0
+          ? "Nenhum PIX aguardando dos últimos 7 dias (Asaas/Efí)."
+          : `${d.conferidos} conferido(s): ${d.aprovados} aprovado(s), ${d.pendentes} ainda pendente(s)${d.erros ? `, ${d.erros} com erro` : ""}.`
+      );
+      fetchPagamentos();
+    } catch (err) {
+      setMsgSync(err.message || "Erro ao sincronizar.");
+    } finally {
+      setSincronizando(false);
     }
   };
 
@@ -131,6 +157,17 @@ export default function Pagamentos() {
               <h1 className="text-3xl font-bold text-white">Pagamentos</h1>
               <p className="text-sm text-gray-400">Gerenciamento de transações e cobranças</p>
             </div>
+          </div>
+          <div className="flex flex-col items-start gap-1 md:items-end">
+            <button
+              onClick={sincronizar}
+              disabled={sincronizando}
+              className="px-4 py-2 rounded-lg font-medium text-sm bg-blue-600 text-white hover:opacity-90 disabled:opacity-50"
+              title="Confere no Asaas/Efí os PIX aguardando e aprova os que já foram pagos"
+            >
+              {sincronizando ? "Sincronizando..." : "Sincronizar pagamentos"}
+            </button>
+            {msgSync && <span className="text-xs text-gray-400">{msgSync}</span>}
           </div>
         </div>
 

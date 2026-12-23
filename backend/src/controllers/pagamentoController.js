@@ -1479,6 +1479,37 @@ exports.listarTodosPagamentos = async (req, res) => {
   }
 };
 
+// Botao "Sincronizar" da tela Pagamentos: confere no gateway (Asaas/Efi) os PIX que ficaram "aguardando" (webhook
+// perdido ou pausado) e aprova/libera os que ja foram pagos. A fonte da verdade e' o gateway (a mesma confirmacao do
+// webhook e do polling, idempotente); nunca aprova por conta propria. Mercado Pago confirma so pelo webhook/portal.
+exports.sincronizarPagamentos = async (req, res) => {
+  try {
+    const id = req.params.id ? Number(req.params.id) : null;
+    if (req.params.id && !Number.isInteger(id)) return res.status(400).json({ message: "Pagamento inválido." });
+    const [rows] = await db.query(
+      `SELECT id, gateway FROM pagamentos
+        WHERE empresa_id = ? AND status = 'aguardando' AND gateway IN ('asaas','efi') AND mp_pagamento_id IS NOT NULL
+          ${id ? "AND id = ?" : "AND criado_em > DATE_SUB(NOW(), INTERVAL 7 DAY)"}
+        ORDER BY id DESC LIMIT 50`,
+      id ? [req.empresa_id, id] : [req.empresa_id]
+    );
+    let aprovados = 0, pendentes = 0, erros = 0;
+    for (const p of rows) {
+      try {
+        const r = p.gateway === "efi" ? await confirmarPagamentoEfi(p.id) : await confirmarPagamentoAsaas(p.id);
+        if (r === "approved") aprovados += 1; else pendentes += 1;
+      } catch (err) {
+        erros += 1;
+        console.warn("[sincronizar] pagamento", p.id, err.message);
+      }
+    }
+    res.json({ conferidos: rows.length, aprovados, pendentes, erros });
+  } catch (err) {
+    console.error("Erro ao sincronizar pagamentos:", err.message);
+    res.status(500).json({ message: "Erro ao sincronizar pagamentos." });
+  }
+};
+
 exports.liberarManual = async (req, res) => {
   try {
     const { id } = req.params;
