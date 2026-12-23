@@ -1,3 +1,4 @@
+const schemaCache = require("../utils/schemaCache");
 const db = require("../../db");
 const { resolverUsername } = require("../utils/usernameRadius");
 const { getConfig } = require("../models/ConfigMercadoPago");
@@ -137,6 +138,51 @@ function trialIpRegistrar(chave) {
   }
 }
 
+// ---- PIX retomavel (cliente volta do app do banco) ----
+const JANELA_PIX_RETOMAR_MIN = 25; // PIX aguardando: o mesmo codigo continua valendo
+const JANELA_PAGO_RETOMAR_MIN = 20; // pagamento recem aprovado: o portal so conecta o aparelho
+// soPago: usado quando o cupom nao vale mais (ja foi consumido por este mesmo pagamento): so reconhece o aprovado.
+async function buscarPixRetomavel({ empresaId, planoId, mac, cpf, valor, soPago = false }) {
+  try {
+    const macLimpo = String(mac || "").trim();
+    if (!macLimpo || !(await schemaCache.temColuna("pagamentos", "pix_copia_cola"))) return null;
+    const cpfLimpo = String(cpf || "").replace(/\D/g, "");
+    const condCpf = cpfLimpo.length === 11
+      ? "REPLACE(REPLACE(REPLACE(cpf,'.',''),'-',''),' ','') = ?"
+      : "(cpf IS NULL OR cpf = '')";
+    const params = [empresaId, planoId, macLimpo];
+    if (!soPago) params.push(Number(valor));
+    if (cpfLimpo.length === 11) params.push(cpfLimpo);
+    params.push(JANELA_PAGO_RETOMAR_MIN);
+    if (!soPago) params.push(JANELA_PIX_RETOMAR_MIN);
+    const [[r]] = await db.query(
+      `SELECT id, status, mp_pagamento_id, pix_copia_cola, pix_qr FROM pagamentos
+        WHERE empresa_id = ? AND plano_id = ? AND metodo_pagamento = 'pix' AND LOWER(mac) = LOWER(?)
+          ${soPago ? "" : "AND valor = ?"} AND ${condCpf} AND mp_pagamento_id IS NOT NULL
+          AND ((status = 'approved' AND criado_em > DATE_SUB(NOW(), INTERVAL ? MINUTE))
+            ${soPago ? "" : "OR (status = 'aguardando' AND pix_copia_cola IS NOT NULL AND criado_em > DATE_SUB(NOW(), INTERVAL ? MINUTE))"})
+        ORDER BY (status = 'approved') DESC, id DESC LIMIT 1`,
+      params
+    );
+    if (!r) return null;
+    if (r.status === "approved") {
+      return { ja_pago: true, mp_pagamento_id: r.mp_pagamento_id, pagamento_id: r.id };
+    }
+    return { qr_code_base64: r.pix_qr, copia_cola: r.pix_copia_cola, mp_pagamento_id: r.mp_pagamento_id, pagamento_id: r.id, retomado: true };
+  } catch (err) {
+    console.warn("[gerarPagamento PIX] retomada indisponivel:", err.message);
+    return null; // melhor gerar um PIX novo do que travar o pagamento
+  }
+}
+async function guardarPixGerado(pagId, copiaCola, qr) {
+  try {
+    if (!(await schemaCache.temColuna("pagamentos", "pix_copia_cola"))) return;
+    await db.query("UPDATE pagamentos SET pix_copia_cola = ?, pix_qr = ? WHERE id = ?", [copiaCola || null, qr || null, pagId]);
+  } catch (err) {
+    console.warn("[gerarPagamento PIX] nao guardou o PIX:", err.message);
+  }
+}
+
 exports.gerarPagamento = async (req, res) => {
   const { plano_id, mac, cpf, cliente_id, portal_id: portalIdInput, cupom } = req.body;
   // IP do corpo so vale se for um IP de verdade; invalido vira NULL (AP Intelbras nao manda o IP do cliente)
@@ -195,6 +241,26 @@ exports.gerarPagamento = async (req, res) => {
       return res.status(409).json({ message: MSG_PAGAMENTO_ALHEIO, requer_data_nascimento: true });
     }
 
+    // Cupom: todo o calculo e' do servidor; codigo invalido NAO cai em cobranca cheia (o cliente decide).
+    let valorCobrar = Number(plano.valor);
+    let cupomAplicado = null;
+    if (typeof cupom === "string" && cupom.trim()) {
+      const rc = await resolverCupom({ empresaId, plano, codigo: cupom, cpf: clienteCpf, mac, clienteId: cliente_id });
+      if (!rc.ok) {
+        // Cupom ja consumido pelo PIX que o cliente acabou de pagar: reconhece o pagamento em vez de recusar.
+        const pago = await buscarPixRetomavel({ empresaId, planoId: plano.id, mac, cpf: clienteCpf, soPago: true });
+        if (pago) return res.json(pago);
+        return res.status(400).json({ message: MSG_CUPOM_INVALIDO });
+      }
+      valorCobrar = rc.valor_final;
+      cupomAplicado = rc;
+    }
+
+    // Voltou do app do banco com a janela do portal fechada: devolve o MESMO PIX (ou o pagamento ja aprovado)
+    // em vez de gerar outro. So vale para o mesmo aparelho (MAC), CPF, plano e valor.
+    const retomada = await buscarPixRetomavel({ empresaId, planoId: plano.id, mac, cpf: clienteCpf, valor: valorCobrar });
+    if (retomada) return res.json(retomada);
+
     if (await pixEmAbertoDemais({ empresaId, mac, cpf: clienteCpf })) {
       return res.status(429).json({ message: "Você já tem vários PIX em aberto. Pague um deles ou aguarde alguns minutos para gerar outro." });
     }
@@ -202,16 +268,6 @@ exports.gerarPagamento = async (req, res) => {
     const chavePixIp = `${empresaId}:${chaveIpOrigem(req)}`;
     if (pixIpRecentes(chavePixIp).length >= MAX_PIX_CRIADOS_IP) {
       return res.status(429).json({ message: "Muitas solicitações de PIX deste local. Aguarde alguns minutos e tente novamente." });
-    }
-
-    // Cupom: todo o calculo e' do servidor; codigo invalido NAO cai em cobranca cheia (o cliente decide).
-    let valorCobrar = Number(plano.valor);
-    let cupomAplicado = null;
-    if (typeof cupom === "string" && cupom.trim()) {
-      const rc = await resolverCupom({ empresaId, plano, codigo: cupom, cpf: clienteCpf, mac, clienteId: cliente_id });
-      if (!rc.ok) return res.status(400).json({ message: MSG_CUPOM_INVALIDO });
-      valorCobrar = rc.valor_final;
-      cupomAplicado = rc;
     }
 
     // Prioriza portal_id explicito (vindo do redirect entre portais), VALIDADO
@@ -251,6 +307,7 @@ exports.gerarPagamento = async (req, res) => {
         });
         // O id da cobranca fica em mp_pagamento_id: status/trial/polling do portal casam por essa coluna.
         await db.query("UPDATE pagamentos SET mp_pagamento_id = ?, gateway = 'asaas' WHERE id = ?", [cobranca.id, pagId]);
+        await guardarPixGerado(pagId, cobranca.copia_cola, cobranca.qr_code_base64);
         return res.json({
           qr_code_base64: cobranca.qr_code_base64,
           copia_cola: cobranca.copia_cola,
@@ -305,6 +362,7 @@ exports.gerarPagamento = async (req, res) => {
       [mpPagamentoId, pagId]
     );
 
+    await guardarPixGerado(pagId, qr_code, qr_code_base64);
     res.json({
       qr_code_base64,
       copia_cola: qr_code,

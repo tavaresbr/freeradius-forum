@@ -80,6 +80,8 @@ export default function Pagamento() {
   const [status, setStatus] = useState("idle");
   const [erroPix, setErroPix] = useState("");
   const [pagamentoAprovado, setPagamentoAprovado] = useState(false);
+  const [jaPago, setJaPago] = useState(false); // voltou do banco: o servidor reconheceu um pagamento ja aprovado
+  const [pixRetomado, setPixRetomado] = useState(false); // o servidor devolveu o PIX gerado antes (mesmo codigo)
   const [jaConectado, setJaConectado] = useState(false); // aparelho ja online: tempo somado, sem login
   // Acesso pago ja aberto em outro aparelho: aguarda o cliente decidir antes do login final
   const [sessaoAtiva, setSessaoAtiva] = useState(null);
@@ -261,6 +263,15 @@ export default function Pagamento() {
       .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
       .then(({ ok, data }) => {
         if (!ok) throw new Error(data.message || "Erro ao gerar pagamento");
+        if (data.ja_pago) {
+          // Pagamento ja aprovado (voltou do banco com a janela fechada): so confirma e conecta.
+          autoTrialTentado.current = true;
+          setJaPago(true);
+          setMpPagamentoId(data.mp_pagamento_id);
+          setPagamentoId(data.pagamento_id || null);
+          return;
+        }
+        if (data.retomado) { autoTrialTentado.current = true; setPixRetomado(true); }
         setQrCode(data.qr_code_base64);
         setCopiaCola(data.copia_cola);
         setMpPagamentoId(data.mp_pagamento_id);
@@ -287,34 +298,57 @@ export default function Pagamento() {
     liberarTrial();
   }, [status, plano, pagamentoId, mpPagamentoId, trialLiberado]);
 
-  // Polling status (PIX e cartao em pending)
+  // Consulta o status do pagamento (PIX e cartao em pending). Usada pelo polling, ao voltar para a aba
+  // (volta do app do banco) e pelo botao "Ja paguei".
+  const [verificando, setVerificando] = useState(false);
+  const [aindaNaoPago, setAindaNaoPago] = useState(false);
+  const checarStatus = async (manual = false) => {
+    if (!mpPagamentoId || pagamentoAprovado) return;
+    if (manual) { setVerificando(true); setAindaNaoPago(false); }
+    try {
+      const url = `/api/pagamentos/status?pagamento_id=${mpPagamentoId}&mac=${encodeURIComponent(mac || "")}&ip=${encodeURIComponent(ip || "")}`;
+      const res = await fetch(url);
+      const data = await res.json();
+      if (data.status === "approved" && data.ja_conectado) {
+        setPagamentoAprovado(true);
+        setJaConectado(true);
+        limparPix(id, clienteId);
+        concluirJaConectado(data.gateway_info, 2500);
+        return;
+      }
+      if (data.status === "approved" && data.gateway && data.username) {
+        setPagamentoAprovado(true);
+        limparPix(id, clienteId);
+        if (data.requer_desconexao) { setSessaoAtiva(data); return; }
+        // /status devolve a senha real (aleatoria, do radcheck); fallback p/ legado.
+        redirecionarHotspot(data.gateway, data.username, data.password || data.username, 2000, data.gateway_info);
+        return;
+      }
+      if (manual) setAindaNaoPago(true);
+    } catch (err) {
+      console.error("Erro ao verificar status:", err);
+      if (manual) setAindaNaoPago(true);
+    } finally {
+      if (manual) setVerificando(false);
+    }
+  };
+  const checarStatusRef = useRef(checarStatus);
+  checarStatusRef.current = checarStatus;
+
   useEffect(() => {
     if (!mpPagamentoId || pagamentoAprovado) return;
-
-    const interval = setInterval(async () => {
-      try {
-        const url = `/api/pagamentos/status?pagamento_id=${mpPagamentoId}&mac=${encodeURIComponent(mac || "")}&ip=${encodeURIComponent(ip || "")}`;
-        const res = await fetch(url);
-        const data = await res.json();
-        if (data.status === "approved" && data.ja_conectado) {
-          setPagamentoAprovado(true);
-          setJaConectado(true);
-          limparPix(id, clienteId);
-          concluirJaConectado(data.gateway_info, 2500);
-          return;
-        }
-        if (data.status === "approved" && data.gateway && data.username) {
-          setPagamentoAprovado(true);
-          limparPix(id, clienteId);
-          if (data.requer_desconexao) { setSessaoAtiva(data); return; }
-          // /status devolve a senha real (aleatoria, do radcheck); fallback p/ legado.
-          redirecionarHotspot(data.gateway, data.username, data.password || data.username, 2000, data.gateway_info);
-        }
-      } catch (err) {
-        console.error("Erro ao verificar status:", err);
-      }
-    }, 5000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => checarStatusRef.current(), 5000);
+    // O PIX ja pago (voltou do banco com a janela fechada) nao espera os 5 s do primeiro ciclo.
+    if (jaPago) checarStatusRef.current();
+    // Voltou do app do banco para esta aba: confere na hora.
+    const aoVoltar = () => { if (document.visibilityState === "visible") checarStatusRef.current(); };
+    document.addEventListener("visibilitychange", aoVoltar);
+    window.addEventListener("focus", aoVoltar);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", aoVoltar);
+      window.removeEventListener("focus", aoVoltar);
+    };
   }, [mpPagamentoId, pagamentoAprovado]);
 
   const copiarParaClipboard = async () => {
@@ -527,6 +561,19 @@ export default function Pagamento() {
     );
   }
 
+  if (jaPago && !pagamentoAprovado) {
+    return (
+      <div className="min-h-screen bg-green-50 flex flex-col items-center justify-center px-4" {...atributosPortal(cfg)} style={estiloPortal(cfg)}>
+        <div className="bg-white rounded-2xl shadow-lg p-8 text-center max-w-md">
+          <div className="text-5xl mb-4">&#10004;</div>
+          <h2 className="text-2xl font-bold text-green-700 mb-2">Seu pagamento foi confirmado!</h2>
+          <p className="text-gray-600">Estamos conectando voce a internet...</p>
+          <div className="mt-4 animate-pulse text-sm text-gray-400">Aguarde alguns segundos</div>
+        </div>
+      </div>
+    );
+  }
+
   if (pagamentoAprovado) {
     return (
       <div className="min-h-screen bg-green-50 flex flex-col items-center justify-center px-4" {...atributosPortal(cfg)} style={estiloPortal(cfg)}>
@@ -641,6 +688,29 @@ export default function Pagamento() {
           {status === "gerando" && <p className="text-gray-500">Gerando pagamento...</p>}
           {status === "erro" && <p className="text-red-500">{erroPix || "Erro ao gerar pagamento."}</p>}
           {status === "gerado" && <p className="text-sm text-gray-600 mb-4">Aguardando pagamento...</p>}
+          {status === "gerado" && pixRetomado && (
+            <div className="w-full max-w-md mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 leading-relaxed">
+              Este e o <strong>mesmo codigo PIX</strong> que voce gerou antes: nao e preciso gerar outro.
+              Se ja pagou, toque em <strong>Ja paguei</strong> para conectar.
+            </div>
+          )}
+          {status === "gerado" && (
+            <div className="w-full max-w-md mb-4">
+              <button
+                type="button"
+                onClick={() => checarStatus(true)}
+                disabled={verificando}
+                className="w-full py-2 rounded-lg border border-green-600 text-green-700 font-medium disabled:opacity-60"
+              >
+                {verificando ? "Verificando..." : "Ja paguei"}
+              </button>
+              {aindaNaoPago && (
+                <p className="mt-2 text-xs text-gray-600">
+                  Ainda nao identificamos o pagamento. Pode levar alguns segundos depois de pagar; esta tela continua verificando sozinha.
+                </p>
+              )}
+            </div>
+          )}
 
           {qrCode && (
             <>
