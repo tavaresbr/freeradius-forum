@@ -17,6 +17,7 @@ export default function MenuPortalEditor() {
   const [cfg, setCfg] = useState(VAZIO);
   const [msg, setMsg] = useState(null);
   const [salvando, setSalvando] = useState(false);
+  const [tentou, setTentou] = useState(false);
 
   useEffect(() => {
     fetch("/api/portais", { headers }).then((r) => r.json()).then((lista) => {
@@ -38,8 +39,25 @@ export default function MenuPortalEditor() {
   const adicionar = () => setCfg((c) => ({ ...c, botoes: [...c.botoes, { rotulo: "", descricao: "", icone: "estrela", cor: "#0B6BFF", ativo: true, portal_destino_id: "" }] }));
   const remover = (i) => setCfg((c) => ({ ...c, botoes: c.botoes.filter((_, j) => j !== i) }));
 
+  // Escolher o destino já preenche o texto do botão com o nome do portal (se estiver vazio ou ainda com o nome do destino anterior).
+  const escolherDestino = (i, destinoId) => {
+    const b = cfg.botoes[i];
+    const antigo = destinos.find((d) => String(d.id) === String(b.portal_destino_id))?.nome;
+    const novo = destinos.find((d) => String(d.id) === String(destinoId))?.nome || "";
+    const rotulo = !b.rotulo.trim() || b.rotulo === antigo ? novo : b.rotulo;
+    setBotao(i, { portal_destino_id: destinoId, rotulo });
+  };
+
   const salvar = async () => {
-    setSalvando(true); setMsg(null);
+    setMsg(null);
+    const faltaTexto = cfg.botoes.findIndex((b) => !String(b.rotulo || "").trim());
+    const faltaDestino = cfg.botoes.findIndex((b) => !b.portal_destino_id);
+    if (faltaDestino >= 0 || faltaTexto >= 0) {
+      setTentou(true);
+      setMsg({ erro: true, t: faltaDestino >= 0 ? `Escolha o portal de destino do botão ${faltaDestino + 1}.` : `Preencha o texto do botão ${faltaTexto + 1}.` });
+      return;
+    }
+    setSalvando(true);
     try {
       const r = await fetch(`/api/portais/${id}`, { method: "PUT", headers, body: JSON.stringify({ nome: portal.nome, configuracoes: cfg }) });
       const d = await r.json().catch(() => ({}));
@@ -81,8 +99,8 @@ export default function MenuPortalEditor() {
               {cfg.botoes.map((b, i) => (
                 <div key={i} className="border border-gray-800 rounded-lg p-3 space-y-2">
                   <div className="flex flex-wrap gap-2">
-                    <input value={b.rotulo} maxLength={60} placeholder="Texto do botão" aria-label="Texto do botão" onChange={(e) => setBotao(i, { rotulo: e.target.value })} className={`${campo} flex-1 basis-40`} />
-                    <select value={b.portal_destino_id} aria-label="Portal de destino" onChange={(e) => setBotao(i, { portal_destino_id: e.target.value })} className={`${campo} flex-1 basis-40`}>
+                    <input value={b.rotulo} maxLength={60} required placeholder="Texto do botão *" aria-label="Texto do botão" onChange={(e) => setBotao(i, { rotulo: e.target.value })} className={`${campo} flex-1 basis-40 ${tentou && !b.rotulo.trim() ? "!border-red-500" : ""}`} />
+                    <select value={b.portal_destino_id} required aria-label="Portal de destino" onChange={(e) => escolherDestino(i, e.target.value)} className={`${campo} flex-1 basis-40 ${tentou && !b.portal_destino_id ? "!border-red-500" : ""}`}>
                       <option value="">Leva para… (escolha)</option>
                       {destinos.map((d) => <option key={d.id} value={d.id}>{d.nome}</option>)}
                     </select>
