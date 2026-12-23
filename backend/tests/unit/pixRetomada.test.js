@@ -110,3 +110,32 @@ test('retomar: sem PIX recente, MAC invalido, equipamento inexistente ou sem a m
   await mod.retomarPagamento(reqRetomar({ mac: 'lixo', mikrotik_id: '3' }), res);
   assert.strictEqual(res.body.caminho, null);
 });
+
+// ---- POST /api/pagamentos/sincronizar (botao da tela Pagamentos) ----
+test('sincronizar: confere so PIX aguardando Asaas/Efi da propria empresa e conta aprovados', async () => {
+  const chamadas = [];
+  const db = criarDb(async (sql, params) => {
+    if (/FROM pagamentos\s+WHERE empresa_id = \?/.test(sql)) { chamadas.push({ sql, params }); return [[{ id: 1, gateway: 'asaas' }, { id: 2, gateway: 'asaas' }, { id: 3, gateway: 'efi' }]]; }
+    return undefined;
+  });
+  for (const k of Object.keys(require.cache)) if (k.startsWith(path.join(ROOT, 'src'))) delete require.cache[k];
+  const confirmados = [];
+  const mod = carregar('src/controllers/pagamentoController.js', { db, extras: {
+    'src/services/asaasPagamento.js': { confirmarPagamentoAsaas: async (id) => { confirmados.push('a' + id); return id === 1 ? 'approved' : 'pending'; }, confirmarComCredencial: async () => ({}) },
+    'src/services/efiPagamento.js': { confirmarPagamentoEfi: async (id) => { confirmados.push('e' + id); throw new Error('fora do ar'); }, confirmarComCredencial: async () => ({}), estornarCartaoEfi: async () => {} },
+  } });
+  const res = criarRes();
+  await mod.sincronizarPagamentos(criarReq({ empresa_id: 5, params: {} }), res);
+  assert.deepStrictEqual(res.body, { conferidos: 3, aprovados: 1, pendentes: 1, erros: 1 });
+  assert.deepStrictEqual(confirmados, ['a1', 'a2', 'e3']);
+  assert.match(chamadas[0].sql, /status = 'aguardando'/);
+  assert.match(chamadas[0].sql, /gateway IN \('asaas','efi'\)/);
+  assert.strictEqual(chamadas[0].params[0], 5);
+});
+
+test('sincronizar: id invalido => 400', async () => {
+  const { mod } = montarRetomar();
+  const res = criarRes();
+  await mod.sincronizarPagamentos(criarReq({ empresa_id: 5, params: { id: 'x' } }), res);
+  assert.strictEqual(res.statusCode, 400);
+});
