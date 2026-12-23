@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import CampanhaPortal from "./CampanhaPortal";
 import { estiloFundo } from "../../utils/estiloFundoCelular";
 
 // Configuração do portal "Cadastro por celular" (título, texto do botão, código por WhatsApp, pedir nome).
@@ -120,6 +121,8 @@ export default function CelularPortalConfig({ portal, token, onClose, onSalvo })
             {logo ? <img src={logo} alt="" className="max-h-12" /> : (cfg.titulo || "WiFi Grátis")}
           </div>
         </fieldset>
+
+        <CampanhaPortal portalId={portal.id} atual={portal.campanha_ativa_id} token={token} />
 
         <label className="flex items-start gap-3 rounded-lg border border-gray-700 p-3 cursor-pointer">
           <input type="checkbox" checked={cfg.exigir_codigo} onChange={(e) => setCfg({ ...cfg, exigir_codigo: e.target.checked })} className="mt-1 h-4 w-4" />
