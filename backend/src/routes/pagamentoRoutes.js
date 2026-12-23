@@ -25,6 +25,8 @@ router.post("/mp-device-session/:tipo", proxyDeviceSession);
 router.get("/mp-public-key", obterPublicKey);
 router.post("/notificacao", notificacaoWebhook);
 router.post("/asaas/webhook/:token", require("../controllers/asaasController").webhook);
+router.post("/efi/webhook/:token", require("../controllers/efiController").webhook);
+router.post("/efi/webhook/:token/pix", require("../controllers/efiController").webhook);
 router.get("/status", verificarStatusPagamento);
 router.post("/pix-trial", liberarPixTrial);
 

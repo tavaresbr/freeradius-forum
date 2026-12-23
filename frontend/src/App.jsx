@@ -38,6 +38,7 @@ const DominioProprio = carregar(() => import("./pages/admin/DominioProprio"));
 const IntegracaoSgp = carregar(() => import("./pages/admin/IntegracaoSgp"));
 const IntegracaoMercadoPago = carregar(() => import("./pages/admin/IntegracaoMercadoPago"));
 const IntegracaoAsaas = carregar(() => import("./pages/admin/IntegracaoAsaas"));
+const IntegracaoEfi = carregar(() => import("./pages/admin/IntegracaoEfi"));
 const Compliance = carregar(() => import("./pages/admin/Compliance"));
 const EmpresasAdmin = carregar(() => import("./pages/admin/EmpresasAdmin"));
 const Assinatura = carregar(() => import("./pages/admin/Assinatura"));
@@ -167,6 +168,7 @@ function App() {
       <Route path="/admin/:empresaSlug/integracoes/sgp" element={<RotaPrivada><IntegracaoSgp /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/integracoes/mercado-pago" element={<RotaPrivada><IntegracaoMercadoPago /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/integracoes/asaas" element={<RotaPrivada><IntegracaoAsaas /></RotaPrivada>} />
+      <Route path="/admin/:empresaSlug/integracoes/efi" element={<RotaPrivada><IntegracaoEfi /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/compliance" element={<RotaPrivada><Compliance /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/usuarios" element={<RotaPrivada><Usuarios /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/grupos-permissao" element={<RotaPrivada><GruposPermissao /></RotaPrivada>} />

@@ -19,6 +19,8 @@ const { montarGatewayInfo } = require("../gateways/gatewayLiberacao");
 const { tratarSessaoAtiva } = require("../utils/sessaoAtiva");
 const { resolverCupom, registrarUsoCupom, MSG_INVALIDO: MSG_CUPOM_INVALIDO } = require("../utils/cupons");
 const asaas = require("../utils/asaasClient");
+const efi = require("../utils/efiClient");
+const { confirmarPagamentoEfi } = require("../services/efiPagamento");
 const { confirmarPagamentoAsaas, confirmarComCredencial } = require("../services/asaasPagamento");
 const { vincularPagamento: vincularIndicacao } = require("../services/indicacoes");
 const { removerAcessoSeSemOutroPagamento } = require("../utils/revogarAcessoPagamento");
@@ -157,12 +159,14 @@ exports.gerarPagamento = async (req, res) => {
     if (planoEhInterno(plano.nome)) return res.status(404).json({ message: "Plano não encontrado." });
 
     const empresaId = plano.empresa_id;
-    // Provedor do PIX por empresa: Asaas quando ligado em Integracoes, senao Mercado Pago.
-    const asaasCfg = await asaas.carregarConfig(empresaId);
-    const usarAsaas = asaas.pixAtivo(asaasCfg);
-    const mpConfig = usarAsaas ? null : await getMpConfig(empresaId);
+    // Provedor do PIX por empresa: Efí quando ligada em Integracoes; senao Asaas; senao Mercado Pago.
+    const efiCfg = await efi.carregarConfig(empresaId);
+    const usarEfi = efi.pixAtivo(efiCfg);
+    const asaasCfg = usarEfi ? null : await asaas.carregarConfig(empresaId);
+    const usarAsaas = !usarEfi && asaas.pixAtivo(asaasCfg);
+    const mpConfig = usarAsaas || usarEfi ? null : await getMpConfig(empresaId);
 
-    if (!usarAsaas && !mpConfig?.access_token) {
+    if (!usarAsaas && !usarEfi && !mpConfig?.access_token) {
       return res.status(400).json({ message: "Configuração do Mercado Pago não encontrada." });
     }
 
@@ -220,7 +224,7 @@ exports.gerarPagamento = async (req, res) => {
     const portalIdPix = (await validarPortalDaEmpresa(portalIdInput, empresaId))
       || await resolvePortalIdByMikrotik(plano.mikrotik_id, empresaId);
 
-    const payerEmail = usarAsaas ? null : resolvePayerEmail(mpConfig);
+    const payerEmail = usarAsaas || usarEfi ? null : resolvePayerEmail(mpConfig);
 
     // 1. INSERT pagamento ANTES de chamar MP (igual o cartao faz).
     //    Permite usar o id interno como external_reference e o webhook
@@ -235,6 +239,34 @@ exports.gerarPagamento = async (req, res) => {
     if (cupomAplicado) {
       if (cupomAplicado.indicacao) await vincularIndicacao(pagId, cupomAplicado, clienteCpf); // codigo de indicacao (sem cupom_id)
       else await db.query("UPDATE pagamentos SET cupom_id = ?, valor_original = ? WHERE id = ?", [cupomAplicado.cupom.id, cupomAplicado.valor_original, pagId]);
+    }
+
+    if (usarEfi) {
+      try {
+        const txid = efi.gerarTxid(pagId, empresaId);
+        // O txid fica em mp_pagamento_id ANTES de criar a cobranca: se a resposta se perder, o webhook ainda casa.
+        await db.query("UPDATE pagamentos SET mp_pagamento_id = ?, gateway = 'efi' WHERE id = ?", [txid, pagId]);
+        const cobranca = await efi.criarCobrancaPix(efiCfg, {
+          txid,
+          valor: valorCobrar / 100,
+          descricao: plano.nome,
+          referencia: efi.referenciaDe(pagId, empresaId),
+          cpf: clienteCpf,
+          nome: clienteNome,
+        });
+        return res.json({
+          qr_code_base64: cobranca.qr_code_base64,
+          copia_cola: cobranca.copia_cola,
+          mp_pagamento_id: txid,
+          pagamento_id: pagId,
+        });
+      } catch (err) {
+        console.error("Erro ao gerar pagamento Efi:", err.message);
+        await db.query("UPDATE pagamentos SET status = 'rejected', observacao = ? WHERE id = ?", [String(err.message).slice(0, 250), pagId]);
+        // Recusa da Efí (4xx: chave/valor/CPF) traz o motivo; falha de rede ou 5xx segue generica.
+        const recusa = err && err.status && err.status >= 400 && err.status < 500 && err.status !== 401 ? ` Motivo: ${String(err.message).slice(0, 160)}` : "";
+        return res.status(502).json({ message: `Não foi possível gerar o PIX.${recusa || " Tente novamente em instantes."}` });
+      }
     }
 
     if (usarAsaas) {
@@ -1357,8 +1389,9 @@ exports.verificarStatusPagamento = async (req, res) => {
     if (pagamento[0].status === "aguardando") {
       try {
         const [[gw]] = await db.query("SELECT gateway FROM pagamentos WHERE id = ?", [pagamento[0].id]);
-        if (gw?.gateway === "asaas") {
-          await confirmarPagamentoAsaas(pagamento[0].id);
+        if (gw?.gateway === "asaas" || gw?.gateway === "efi") {
+          if (gw.gateway === "efi") await confirmarPagamentoEfi(pagamento[0].id);
+          else await confirmarPagamentoAsaas(pagamento[0].id);
           const [[atual]] = await db.query("SELECT status FROM pagamentos WHERE id = ?", [pagamento[0].id]);
           if (atual) pagamento[0].status = atual.status;
         }

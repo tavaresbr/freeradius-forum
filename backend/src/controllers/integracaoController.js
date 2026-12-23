@@ -53,6 +53,15 @@ async function asaasConfigurado(empresaId) {
   }
 }
 
+async function efiConfigurado(empresaId) {
+  try {
+    const e = require("../utils/efiClient");
+    return e.pixAtivo(await e.carregarConfig(empresaId));
+  } catch {
+    return false;
+  }
+}
+
 // GET /api/integracoes  — resumo das integracoes da empresa (token nunca sai)
 exports.listar = async (req, res) => {
   try {
@@ -61,6 +70,7 @@ exports.listar = async (req, res) => {
       { chave: "sgp", nome: "SGP", configurado: cfg.configurado },
       { chave: "mercadopago", nome: "Mercado Pago", configurado: await mercadoPagoConfigurado(req.empresa_id) },
       { chave: "asaas", nome: "Asaas", configurado: await asaasConfigurado(req.empresa_id) },
+      { chave: "efi", nome: "Efí", configurado: await efiConfigurado(req.empresa_id) },
     ]);
   } catch (err) {
     console.error("Erro ao listar integrações:", err.message);

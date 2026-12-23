@@ -32,6 +32,7 @@ const REGRAS = [
   ["POST", /^\/api\/mikrotiks\/(\d+)\/transferir$/, "equipamento.transferir", "equipamento"],
   ["DELETE", /^\/api\/portais\/(\d+)$/, "portal.excluir", "portal"],
   ["POST", /^\/api\/empresa-config\/([a-z_]+)$/, "config.salvar", "config"],
+  ["POST", /^\/api\/empresa-config\/(efi)\/(?:certificado|webhook\/ativar)$/, "config.salvar", "config"],
   ["PUT", /^\/api\/empresa-config\/([a-z_]+)$/, "config.salvar", "config"],
   ["POST", /^\/api\/config-mercadopago$/, "config.salvar", "mercadopago"],
   ["POST", /^\/api\/efi$/, "config.salvar", "efi"],
