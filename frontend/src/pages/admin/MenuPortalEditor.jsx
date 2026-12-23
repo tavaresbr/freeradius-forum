@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import AdminLayout from "../../components/admin/AdminLayout";
+import CampanhaPortal from "../../components/admin/CampanhaPortal";
 import MenuPortalTela, { ROTULOS_ICONE } from "../../components/public/MenuPortalTela";
 
 const VAZIO = { titulo: "Bem-vindo!", subtitulo: "", texto_rodape: "", cor_fundo_1: "#0F2533", cor_fundo_2: "#0B6BFF", fundo_tipo: "padrao", fundo_cor1: "#0F2533", fundo_escurecer: 30, fundo_imagem: "", botoes: [] };
@@ -160,6 +161,8 @@ export default function MenuPortalEditor() {
               </div>
             )}
           </fieldset>
+          <CampanhaPortal portalId={id} atual={portal.campanha_ativa_id} token={token} empresaSlug={empresaSlug} />
+
           <label className="block text-sm text-gray-400">Rodapé (opcional)<input value={cfg.texto_rodape} maxLength={300} onChange={(e) => setCfg({ ...cfg, texto_rodape: e.target.value })} className={`${campo} mt-1`} /></label>
 
           <div>
