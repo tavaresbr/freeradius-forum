@@ -17,6 +17,8 @@ import Usuarios from "./pages/admin/Usuarios";
 import Wireguard from "./pages/admin/Wireguard";
 import Portais from "./pages/admin/Portais";
 import PortalEditor from "./pages/admin/PortalEditor";
+import MenuPortalEditor from "./pages/admin/MenuPortalEditor";
+import MenuPortal from "./pages/public/MenuPortal";
 import Leads from "./pages/admin/Leads";
 import ImportarClientes from "./pages/admin/ImportarClientes";
 import Integracoes from "./pages/admin/Integracoes";
@@ -111,6 +113,7 @@ function App() {
       <Route path="/cadastro" element={<CadastroLGPD />} />
       <Route path="/lead" element={<CadastroLead />} />
       <Route path="/voucher" element={<Voucher />} />
+      <Route path="/menu-portal" element={<MenuPortal />} />
       <Route path="/lead-passivo" element={<CadastroLeadPassivo />} />
       <Route path="/login-hotspot" element={<LoginHotspot />} />
       <Route path="/registro" element={<Registro />} />
@@ -133,6 +136,7 @@ function App() {
       <Route path="/admin/:empresaSlug/tutorial-intelbras" element={<RotaPrivada><TutorialIntelbras /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/tutorial-unifi" element={<RotaPrivada><TutorialUnifi /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/portais" element={<RotaPrivada><Portais /></RotaPrivada>} />
+      <Route path="/admin/:empresaSlug/portais/:id/menu" element={<RotaPrivada><MenuPortalEditor /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/portais/:portalId/editor" element={<RotaPrivada><PortalEditor /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/planos" element={<RotaPrivada><Planos /></RotaPrivada>} />
       <Route path="/admin/:empresaSlug/configuracoes" element={<RotaPrivada><Configuracoes /></RotaPrivada>} />
