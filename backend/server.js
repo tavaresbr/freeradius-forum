@@ -401,79 +401,99 @@ app.get("/api/hotspot-erro/:mikrotikId", async (req, res) => {
 // O RouterOS substitui $(username), $(ip), $(uptime), $(bytes-in-nice), etc
 app.get("/api/hotspot-status/:mikrotikId", async (req, res) => {
   try {
+    // Logo da empresa dona do equipamento no lugar do icone (URL absoluta: a pagina e' servida pelo roteador).
+    // Sem logo, sem SYSTEM_DOMAIN ou com qualquer erro, fica o icone de Wi-Fi.
+    const iconeWifi = '<div class="icone"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg></div>';
+    let iconeHtml = iconeWifi;
+    try {
+      const mid = normalizarId(req.params.mikrotikId);
+      const dominio = normalizarHost(process.env.SYSTEM_DOMAIN || "").replace(/:\d+$/, "");
+      if (mid && dominio) {
+        const [[lg]] = await db.execute("SELECT e.logo_url FROM mikrotiks m JOIN empresas e ON e.id = m.empresa_id WHERE m.id = ?", [mid]);
+        const caminho = lg && lg.logo_url;
+        if (typeof caminho === "string" && /^\/uploads\/logos\/[A-Za-z0-9._-]+$/.test(caminho)) {
+          const fallback = iconeWifi.replace(/"/g, "&quot;");
+          iconeHtml = `<div class="logo-empresa"><img src="https://${dominio}${caminho}" alt="" onerror="this.parentNode.outerHTML='${fallback.replace(/'/g, "&#39;")}'"></div>`;
+        }
+      }
+    } catch { /* fica o icone */ }
     const html = `<!DOCTYPE html>
-<html>
+<html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="pragma" content="no-cache">
   <meta http-equiv="expires" content="-1">
   $(if refresh-timeout)<meta http-equiv="refresh" content="$(refresh-timeout-secs)">$(endif)
   <title>Status - Hotspot</title>
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
+    * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
-      background: #0f111a; color: #e2e8f0;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      min-height: 100vh; display: flex; align-items: center; justify-content: center;
-      padding: 20px;
+      background: #0a1520; color: #e6edf5;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      min-height: 100vh; padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+      display: flex; justify-content: center; align-items: flex-start;
     }
     .card {
-      background: #1a1d27; border: 1px solid #2d3348; border-radius: 16px;
-      padding: 32px; max-width: 420px; width: 100%;
-      box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+      width: 100%; max-width: 420px; background: #101e2c; border: 1px solid #1d3145;
+      border-radius: 22px; overflow: hidden; box-shadow: 0 18px 50px rgba(0,0,0,0.45);
     }
-    .header { text-align: center; margin-bottom: 24px; }
-    .avatar {
-      width: 64px; height: 64px; border-radius: 50%;
-      background: linear-gradient(135deg, #3b82f6, #2563eb);
+    .hero {
+      text-align: center; padding: 28px 20px 22px;
+      background: radial-gradient(120% 90% at 50% 0%, #1a5fd1 0%, #123a78 55%, #101e2c 100%);
+    }
+    .icone {
+      width: 60px; height: 60px; border-radius: 50%; margin: 0 auto 14px;
+      background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.28);
       display: flex; align-items: center; justify-content: center;
-      margin: 0 auto 16px; font-size: 24px; color: white; font-weight: bold;
     }
-    .header h1 { font-size: 20px; font-weight: 700; color: #f1f5f9; }
-    .header p { font-size: 13px; color: #64748b; margin-top: 4px; }
-    .status-badge {
-      display: inline-flex; align-items: center; gap: 6px;
-      background: #065f46; color: #6ee7b7; padding: 4px 12px;
-      border-radius: 20px; font-size: 12px; font-weight: 600; margin-top: 8px;
+    .logo-empresa {
+      width: 76px; height: 76px; border-radius: 20px; margin: 0 auto 14px; padding: 8px;
+      background: #fff; box-shadow: 0 6px 18px rgba(0,0,0,0.3);
+      display: flex; align-items: center; justify-content: center;
     }
-    .status-dot { width: 8px; height: 8px; background: #34d399; border-radius: 50%; animation: pulse 2s infinite; }
-    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-    .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 20px 0; }
-    .stat {
-      background: #0d1117; border: 1px solid #2d3348; border-radius: 12px; padding: 16px;
-      text-align: center;
+    .logo-empresa img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+    .hero h1 { font-size: 22px; font-weight: 700; color: #fff; letter-spacing: -0.2px; }
+    .usuario { font-size: 13px; color: #b9cdea; margin-top: 4px; word-break: break-all; }
+    .online {
+      display: inline-flex; align-items: center; gap: 7px; margin-top: 12px; padding: 5px 13px;
+      border-radius: 999px; font-size: 12px; font-weight: 600; color: #7ef0c0;
+      background: rgba(16,185,129,0.16); border: 1px solid rgba(52,211,153,0.35);
     }
-    .stat-label { font-size: 11px; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
-    .stat-value { font-size: 18px; font-weight: 700; color: #f1f5f9; }
-    .stat-value.blue { color: #60a5fa; }
-    .stat-value.green { color: #34d399; }
-    .stat-value.orange { color: #fb923c; }
-    .info-row {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 10px 0; border-bottom: 1px solid #1e2235;
-      font-size: 13px;
+    .ponto { width: 8px; height: 8px; border-radius: 50%; background: #34d399; animation: pulsa 2s infinite; }
+    @keyframes pulsa { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    .corpo { padding: 18px 18px 20px; }
+    .tempo {
+      text-align: center; padding: 18px 12px; border-radius: 16px;
+      background: linear-gradient(180deg, #16293b, #122334); border: 1px solid #23394f;
     }
-    .info-row:last-child { border-bottom: none; }
-    .info-label { color: #64748b; }
-    .info-value { color: #e2e8f0; font-weight: 500; font-family: monospace; }
-    .btn-logout {
-      display: block; width: 100%; padding: 14px;
-      background: linear-gradient(135deg, #dc2626, #b91c1c);
-      color: white; border: none; border-radius: 12px;
+    .rotulo { font-size: 11px; letter-spacing: 0.8px; text-transform: uppercase; color: #7f94ab; }
+    .tempo .valor { font-size: 40px; line-height: 1.1; font-weight: 800; color: #ffb35c; margin-top: 6px; letter-spacing: -0.5px; }
+    .tempo .valor.verde { color: #4be0a8; }
+    .tres { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+    .mini { background: #0d1a27; border: 1px solid #1d3145; border-radius: 14px; padding: 12px 6px; text-align: center; }
+    .mini .rotulo { font-size: 10px; }
+    .mini .v { font-size: 15px; font-weight: 700; margin-top: 5px; color: #f2f6fb; word-break: break-word; }
+    .mini .v.azul { color: #6db3ff; }
+    details { margin-top: 12px; background: #0d1a27; border: 1px solid #1d3145; border-radius: 14px; }
+    summary { list-style: none; cursor: pointer; padding: 13px 14px; font-size: 13px; color: #9fb2c7; display: flex; justify-content: space-between; align-items: center; }
+    summary::-webkit-details-marker { display: none; }
+    summary:after { content: '\\25BE'; color: #6b8198; }
+    details[open] summary:after { content: '\\25B4'; }
+    .linhas { padding: 0 14px 6px; }
+    .linha { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #172a3c; font-size: 13px; }
+    .linha .k { color: #7f94ab; }
+    .linha .d { color: #e6edf5; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; text-align: right; }
+    .sair {
+      display: block; width: 100%; margin-top: 16px; padding: 14px; border-radius: 14px;
+      background: transparent; color: #ff8d8d; border: 1px solid #7a2e35;
       font-size: 14px; font-weight: 600; cursor: pointer;
-      margin-top: 20px; transition: all 0.2s;
     }
-    .btn-logout:hover { opacity: 0.9; transform: translateY(-1px); }
-    .footer { text-align: center; margin-top: 16px; font-size: 11px; color: #475569; }
-    $(if refresh-timeout).refresh-bar {
-      height: 3px; background: #1e293b; border-radius: 2px; margin-top: 16px; overflow: hidden;
-    }
-    .refresh-bar-fill {
-      height: 100%; background: linear-gradient(90deg, #3b82f6, #60a5fa);
-      animation: refill $(refresh-timeout-secs)s linear infinite;
-    }
-    @keyframes refill { from { width: 0%; } to { width: 100%; } }
+    .sair:active { background: rgba(220,38,38,0.14); }
+    .rodape { text-align: center; margin-top: 14px; font-size: 11px; color: #5d7389; }
+    $(if refresh-timeout).barra { height: 3px; background: #1a2d40; border-radius: 2px; margin-top: 16px; overflow: hidden; }
+    .barra-enche { height: 100%; background: linear-gradient(90deg, #1a6dff, #6db3ff); animation: enche $(refresh-timeout-secs)s linear infinite; }
+    @keyframes enche { from { width: 0%; } to { width: 100%; } }
     $(endif)
   </style>
   <script>
@@ -490,95 +510,79 @@ app.get("/api/hotspot-status/:mikrotikId", async (req, res) => {
       }
       return true;
     }
+    // Mostra o usuario de forma amigavel: tira o prefixo e<empresa>_, formata telefone e mascara CPF.
+    function ajustaUsuario() {
+      var el = document.getElementById('usuario');
+      if (!el) return;
+      var u = (el.textContent || '').replace(/^\s+|\s+$/g, '').replace(/^e[0-9]+_/, '');
+      var m;
+      if ((m = /^55([0-9]{2})([0-9]{4,5})([0-9]{4})$/.exec(u))) u = '+55 (' + m[1] + ') ' + m[2] + '-' + m[3];
+      else if ((m = /^([0-9]{3})[0-9]{6}([0-9]{2})$/.exec(u))) u = m[1] + '.***.***-' + m[2];
+      el.textContent = u;
+    }
   </script>
 </head>
-<body $(if advert-pending == 'yes')onload="openAdvert()"$(endif)>
+<body onload="ajustaUsuario();$(if advert-pending == 'yes')openAdvert()$(endif)">
   <div class="card">
-    <div class="header">
-      <div class="avatar">
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-      </div>
+    <div class="hero">
+      ${iconeHtml}
       $(if login-by == 'trial')
-        <h1>Acesso Trial</h1>
-      $(elif login-by != 'mac')
-        <h1>$(username)</h1>
+        <h1>Acesso de teste</h1>
       $(else)
-        <h1>Conectado</h1>
+        <h1>Voc&ecirc; est&aacute; conectado</h1>
       $(endif)
-      <p>Sessao hotspot ativa</p>
-      <div class="status-badge">
-        <span class="status-dot"></span>
-        Online
-      </div>
+      $(if login-by != 'mac')
+        $(if login-by != 'trial')
+        <div class="usuario" id="usuario">$(username)</div>
+        $(endif)
+      $(endif)
+      <div class="online"><span class="ponto"></span>Online</div>
     </div>
 
-    <div class="stats">
-      <div class="stat">
-        <div class="stat-label">Tempo Online</div>
-        <div class="stat-value green">$(uptime)</div>
-      </div>
+    <div class="corpo">
       $(if session-time-left)
-      <div class="stat">
-        <div class="stat-label">Tempo Restante</div>
-        <div class="stat-value orange">$(session-time-left)</div>
+      <div class="tempo">
+        <div class="rotulo">Tempo restante</div>
+        <div class="valor">$(session-time-left)</div>
       </div>
       $(else)
-      <div class="stat">
-        <div class="stat-label">IP</div>
-        <div class="stat-value blue">$(ip)</div>
+      <div class="tempo">
+        <div class="rotulo">Tempo conectado</div>
+        <div class="valor verde">$(uptime)</div>
       </div>
       $(endif)
-      <div class="stat">
-        <div class="stat-label">Download</div>
-        <div class="stat-value blue">$(bytes-out-nice)</div>
+
+      <div class="tres">
+        <div class="mini"><div class="rotulo">Online h&aacute;</div><div class="v">$(uptime)</div></div>
+        <div class="mini"><div class="rotulo">&darr; Baixou</div><div class="v azul">$(bytes-out-nice)</div></div>
+        <div class="mini"><div class="rotulo">&uarr; Enviou</div><div class="v">$(bytes-in-nice)</div></div>
       </div>
-      <div class="stat">
-        <div class="stat-label">Upload</div>
-        <div class="stat-value">$(bytes-in-nice)</div>
-      </div>
+
+      <details>
+        <summary>Dados da conex&atilde;o</summary>
+        <div class="linhas">
+          <div class="linha"><span class="k">Endere&ccedil;o IP</span><span class="d">$(ip)</span></div>
+          <div class="linha"><span class="k">MAC</span><span class="d">$(mac)</span></div>
+          $(if blocked == 'yes')
+          <div class="linha"><span class="k">Status</span><span class="d"><a href="$(link-advert)" target="hotspot_advert" style="color:#ffb35c;text-decoration:none;">Publicidade pendente</a></span></div>
+          $(elif refresh-timeout)
+          <div class="linha"><span class="k">Atualiza em</span><span class="d">$(refresh-timeout)</span></div>
+          $(endif)
+        </div>
+      </details>
+
+      $(if login-by-mac != 'yes')
+      <form action="$(link-logout)" name="logout" onsubmit="return doLogout()">
+        <button type="submit" class="sair">Desconectar</button>
+      </form>
+      $(endif)
+
+      $(if refresh-timeout)
+      <div class="barra"><div class="barra-enche"></div></div>
+      $(endif)
+
+      <div class="rodape">Hotspot WiFi &bull; Protegido por LGPD</div>
     </div>
-
-    <div style="background:#0d1117;border:1px solid #2d3348;border-radius:12px;padding:14px;margin-bottom:8px;">
-      <div class="info-row">
-        <span class="info-label">Endereco IP</span>
-        <span class="info-value">$(ip)</span>
-      </div>
-      <div class="info-row">
-        <span class="info-label">MAC Address</span>
-        <span class="info-value">$(mac)</span>
-      </div>
-      $(if session-time-left)
-      <div class="info-row">
-        <span class="info-label">Conectado / Restante</span>
-        <span class="info-value">$(uptime) / $(session-time-left)</span>
-      </div>
-      $(endif)
-      $(if blocked == 'yes')
-      <div class="info-row">
-        <span class="info-label">Status</span>
-        <span class="info-value" style="color:#fb923c;">
-          <a href="$(link-advert)" target="hotspot_advert" style="color:#fb923c;text-decoration:none;">Publicidade pendente</a>
-        </span>
-      </div>
-      $(elif refresh-timeout)
-      <div class="info-row">
-        <span class="info-label">Atualiza em</span>
-        <span class="info-value">$(refresh-timeout)</span>
-      </div>
-      $(endif)
-    </div>
-
-    $(if login-by-mac != 'yes')
-    <form action="$(link-logout)" name="logout" onsubmit="return doLogout()">
-      <button type="submit" class="btn-logout">Desconectar</button>
-    </form>
-    $(endif)
-
-    $(if refresh-timeout)
-    <div class="refresh-bar"><div class="refresh-bar-fill"></div></div>
-    $(endif)
-
-    <div class="footer">Hotspot WiFi &bull; Protegido por LGPD</div>
   </div>
 </body>
 </html>`;
