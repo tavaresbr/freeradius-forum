@@ -7,6 +7,7 @@
 const { criarConexao } = require("./conexaoRouterOS");
 require("./routerosPatch"); // !empty do RouterOS 7 (ver utils/routerosPatch.js)
 const db = require("../../db");
+const { filtroNasPorData } = require("./nasTransferido");
 const coa = require("./coa");
 
 // Mesmo criterio do job de sessoes orfas: sem update ha mais de 15 min = nao esta mais conectada
@@ -27,11 +28,12 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
  */
 async function buscarSessaoAtiva(username, empresaId) {
   if (!username || !empresaId) return null;
+  const filtroNas = await filtroNasPorData();
   const [[row]] = await db.query(
     `SELECT ra.radacctid, ra.acctsessionid, ra.nasipaddress, ra.callingstationid,
             ra.framedipaddress, ra.acctstarttime
        FROM radacct ra
-       LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+       LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci${filtroNas}
        LEFT JOIN radius_users ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci
       WHERE ra.username = ? AND ra.acctstoptime IS NULL
         AND COALESCE(ra.acctupdatetime, ra.acctstarttime) > NOW() - INTERVAL ${MINUTOS_ORFA} MINUTE

@@ -20,6 +20,7 @@ const { parseCalledStationId, aprenderAccessPoint } = require('../utils/apInfo')
 const { baseDe } = require('../utils/usernameRadius');
 const { validarCPF } = require('../utils/cpf');
 const { criarTrava } = require('../utils/travaJob');
+const { filtroNasPorData } = require("../utils/nasTransferido");
 
 const EPOCH = '1970-01-01 00:00:00';
 const LIMITE_LOTE = 5000;
@@ -110,6 +111,7 @@ async function executarSync() {
     // 2. Sessoes (abertas OU fechadas) atualizadas apos o cursor.
     //    sortKey = COALESCE(acctupdatetime, acctstoptime, acctstarttime)
     //    `>=` (nao `>`): linhas com o mesmo instante do cursor que ficaram de fora do LIMIT nao se perdem.
+    const filtroNas = await filtroNasPorData();
     const [rows] = await conn.execute(
       `SELECT
         ra.radacctid,
@@ -131,7 +133,7 @@ async function executarSync() {
         COALESCE(ra.acctupdatetime, ra.acctstoptime, ra.acctstarttime) AS sort_key
       FROM radacct ra
       LEFT JOIN mikrotiks m
-        ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+        ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci${filtroNas}
       LEFT JOIN (
          SELECT username, MAX(empresa_id) AS empresa_id
          FROM radius_users

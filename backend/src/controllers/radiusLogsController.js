@@ -1,5 +1,6 @@
 // src/controllers/radiusLogsController.js
 const db = require("../../db");
+const { filtroNasPorData } = require("../utils/nasTransferido");
 const { linhaCsv } = require("../utils/csvSeguro");
 const { parseCalledStationId } = require("../utils/apInfo");
 
@@ -35,9 +36,9 @@ async function anexarApInfo(rows, empresaId) {
 // historico do radacct continua valendo). Mesma ordem da tela de Sessoes Ativas: equipamento MikroTik pelo
 // NAS-IP, depois dono do username em radius_users e, por fim, o prefixo `e<empresa>_` do username.
 // A PRIMEIRA forma que responde decide a empresa (nunca afrouxa: uma linha so aparece se provar ser do tenant).
-const JOINS_EMPRESA = `
+const joinsEmpresa = (filtroNas = "") => `
       FROM radacct ra
-      LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+      LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci${filtroNas}
       LEFT JOIN radius_users ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci
       LEFT JOIN nas n ON n.nasname = ra.nasipaddress`;
 
@@ -86,12 +87,13 @@ exports.listarLogs = async (req, res) => {
     const offset = (page - 1) * per_page;
 
     const { whereClause, params } = montarFiltros(req);
+    const filtroNas = await filtroNasPorData();
 
     // Count total
     const [countResult] = await db.query(
       `
       SELECT COUNT(*) AS total
-      ${JOINS_EMPRESA}
+      ${joinsEmpresa(filtroNas)}
       ${whereClause}
       `,
       params
@@ -114,7 +116,7 @@ exports.listarLogs = async (req, res) => {
         ra.acctinputoctets    AS bytes_entrada,
         ra.acctoutputoctets   AS bytes_saida,
         ra.acctterminatecause AS motivo_desconexao
-      ${JOINS_EMPRESA}
+      ${joinsEmpresa(filtroNas)}
       ${whereClause}
       ORDER BY COALESCE(ra.acctstoptime, ra.acctstarttime) DESC
       LIMIT ? OFFSET ?
@@ -134,6 +136,7 @@ exports.listarLogs = async (req, res) => {
 exports.exportarCSV = async (req, res) => {
   try {
     const { whereClause, params } = montarFiltros(req);
+    const filtroNas = await filtroNasPorData();
 
     const [rows] = await db.query(
       `
@@ -150,7 +153,7 @@ exports.exportarCSV = async (req, res) => {
         ra.acctinputoctets    AS bytes_entrada,
         ra.acctoutputoctets   AS bytes_saida,
         ra.acctterminatecause AS motivo_desconexao
-      ${JOINS_EMPRESA}
+      ${joinsEmpresa(filtroNas)}
       ${whereClause}
       ORDER BY COALESCE(ra.acctstoptime, ra.acctstarttime) DESC
       LIMIT 50000

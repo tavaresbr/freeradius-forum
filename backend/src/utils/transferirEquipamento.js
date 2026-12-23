@@ -6,11 +6,13 @@
 //  - portal_id e' zerado (o portal e' da empresa de origem; o destino escolhe outro, opcional);
 //  - planos da origem presos a este equipamento ficam "sem equipamento" (historico de pagamentos preservado);
 //  - vouchers DISPONIVEIS deste equipamento sao cancelados (usados continuam como historico);
-//  - ficam na origem: leads, pagamentos, connection_logs (Marco Civil) e o radacct (historico nao e' reescrito).
+//  - ficam na origem: leads, pagamentos, connection_logs (Marco Civil) e o radacct (historico nao e' reescrito);
+//    as telas por NAS-IP so atribuem ao destino as sessoes iniciadas depois de mikrotiks.transferido_em (nasTransferido).
 const db = require("../../db");
 const { criarComLimite } = require("./limitePlano");
 const { criarPlanoPadraoEquipamento } = require("./empresaSetup");
 const { ipNaVpn } = require("./vpnIp");
+const { temColuna } = require("./schemaCache");
 
 const tabelaOuColunaAusente = (e) => e && (e.code === "ER_NO_SUCH_TABLE" || e.code === "ER_BAD_FIELD_ERROR");
 
@@ -57,12 +59,14 @@ async function transferirEquipamento({ mikrotikId, origemId, destinoId, portalDe
   }
 
   const resumo = { planos_desvinculados: 0, vouchers_cancelados: 0 };
+  // Migration 085: marca quando mudou de empresa (as sessoes anteriores continuam sendo da empresa antiga).
+  const marcaData = await temColuna("mikrotiks", "transferido_em");
   const r = await criarComLimite(destinoId, "equipamentos", {
     inserir: async () => {
       const conn = await db.getConnection();
       try {
         await conn.beginTransaction();
-        const [u] = await conn.execute("UPDATE mikrotiks SET empresa_id = ?, portal_id = ? WHERE id = ? AND empresa_id = ?", [destinoId, portalDestinoId, mikrotikId, origemId]);
+        const [u] = await conn.execute(`UPDATE mikrotiks SET empresa_id = ?, portal_id = ?${marcaData ? ", transferido_em = NOW()" : ""} WHERE id = ? AND empresa_id = ?`, [destinoId, portalDestinoId, mikrotikId, origemId]);
         if (u.affectedRows !== 1) throw new Error("equipamento mudou durante a transferência");
         await conn.execute("UPDATE nas SET empresa_id = ? WHERE nasname = ? AND (empresa_id = ? OR empresa_id IS NULL)", [destinoId, eq.ip, origemId]);
         const [pl] = await conn.execute("UPDATE planos SET mikrotik_id = NULL WHERE mikrotik_id = ? AND empresa_id = ?", [mikrotikId, origemId]);
@@ -80,7 +84,7 @@ async function transferirEquipamento({ mikrotikId, origemId, destinoId, portalDe
       }
     },
     desfazer: async () => {
-      await db.execute("UPDATE mikrotiks SET empresa_id = ?, portal_id = NULL WHERE id = ? AND empresa_id = ?", [origemId, mikrotikId, destinoId]);
+      await db.execute(`UPDATE mikrotiks SET empresa_id = ?, portal_id = NULL${marcaData ? ", transferido_em = NULL" : ""} WHERE id = ? AND empresa_id = ?`, [origemId, mikrotikId, destinoId]);
       await db.execute("UPDATE nas SET empresa_id = ? WHERE nasname = ? AND empresa_id = ?", [origemId, eq.ip, destinoId]);
     },
   });

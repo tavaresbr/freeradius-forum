@@ -3,6 +3,7 @@ const db = require('../../db');
 const { temPrefixo } = require('../utils/usernameRadius');
 const { temPermissaoModulo } = require('../utils/permissaoAdmin');
 const { verificarSaldoRadius } = require('../utils/leadUtils');
+const { filtroNasPorData } = require("../utils/nasTransferido");
 
 // Cria um novo usuário no FreeRADIUS com isolamento por empresa
 async function criarUsuarioRadius(req, res) {
@@ -203,6 +204,7 @@ async function deletarUsuarioRadius(req, res) {
 
 const listarSessoesAtivas = async (req, res) => {
   try {
+    const filtroNas = await filtroNasPorData();
     const [sessoes] = await db.query(`
       SELECT
         ra.username,
@@ -235,7 +237,7 @@ const listarSessoesAtivas = async (req, res) => {
       -- (nasipaddress = mikrotiks.ip); Omada/UniFi reportam o IP LAN do
       -- controller no NAS-IP-Address, entao caimos pro dono do username em
       -- radius_users (username e' UNIQUE la).
-      LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci
+      LEFT JOIN mikrotiks m ON m.ip COLLATE utf8mb4_unicode_ci = ra.nasipaddress COLLATE utf8mb4_unicode_ci${filtroNas}
       LEFT JOIN radius_users ru ON ru.username COLLATE utf8mb4_unicode_ci = ra.username COLLATE utf8mb4_unicode_ci
       LEFT JOIN (
          SELECT mac, empresa_id, MAX(cpf) as cpf
