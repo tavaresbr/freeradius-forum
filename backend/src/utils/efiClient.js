@@ -156,6 +156,10 @@ function mensagemDeErro(err) {
     if (txt) return String(txt).slice(0, 200);
   }
   if (err.response?.status === 401) return "Client ID ou Client Secret da Efí inválidos";
+  // 403 sem corpo JSON = a Efí barrou a conexao antes da API: o certificado nao foi aceito neste ambiente.
+  if (err.response?.status === 403) {
+    return "A Efí recusou o certificado (403). Confira se o certificado é do mesmo ambiente escolhido (produção ou homologação) e da mesma conta das credenciais, e se a aplicação tem a API Pix ativada.";
+  }
   if (/certificate|handshake|EPROTO|ECONNRESET|socket hang up/i.test(String(err.message))) {
     return "A Efí recusou o certificado. Confira se o certificado e as credenciais são do mesmo ambiente (produção ou homologação).";
   }
@@ -296,6 +300,7 @@ function mensagemCobrancas(err) {
     if (txt) return String(txt).slice(0, 200);
   }
   if (err.response?.status === 401) return "Client ID ou Client Secret da Efí inválidos (ou a API de Emissão de cobranças não está ativada na aplicação)";
+  if (err.response?.status === 403) return "A Efí recusou o acesso (403). Confira se a API de Emissão de cobranças está ativada na aplicação e se as credenciais são do ambiente escolhido.";
   return err.message || "Erro na Efí";
 }
 
