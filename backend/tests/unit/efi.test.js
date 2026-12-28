@@ -190,3 +190,10 @@ test('empresa-config efi: certificado_nome e webhook_token do corpo sao ignorado
   await rodar(() => mod.salvarConfig(criarReq({ params: { tipo: 'efi' }, empresa_id: 3, user: {}, body: { ambiente: 'sandbox' } }), res2));
   assert.strictEqual(res2.statusCode, 400);
 });
+
+test('efiClient: 403 sem corpo JSON vira orientacao, nao "Request failed"', async () => {
+  limpar();
+  const axios = async () => { const e = new Error('Request failed with status code 403'); e.response = { status: 403, data: '<html>forbidden</html>' }; throw e; };
+  const efi = carregar('src/utils/efiClient.js', { db: criarDb(), extras: { 'node_modules/axios': axios } });
+  await assert.rejects(() => efi.testarCartao({ client_id: 'i', client_secret: 's' }), (e) => e.name === 'EfiError' && e.status === 403 && /recusou o acesso/.test(e.message));
+});
